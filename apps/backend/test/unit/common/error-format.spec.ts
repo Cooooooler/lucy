@@ -66,7 +66,6 @@ function makeQueryFailed(): QueryFailedError {
     }),
   );
 }
-
 describe('toLoggableError', () => {
   it('Error 原样返回（保留类名与 cause）', () => {
     const cause = new TypeError('decrypt root');

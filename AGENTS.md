@@ -12,6 +12,7 @@ pnpm + Turborepo monorepo（`pnpm-workspace.yaml` 声明 `apps/*` 和 `packages/
 - `packages/shared` — `@lucy/shared` 共享类型与常量，tsup 构建为纯 ESM（`dist/index.js` + `dist/index.d.ts`）
 - `packages/redis` — `@coool/redis-nest` 自研 NestJS Redis 集成模块（ioredis：连接管理/序列化/DI/多数据源/统一异常/`RedisService.raw` 逃生舱），后端 `RedisModule` 消费它；`packages/redis/README.md` + VitePress 文档见 `packages/redis/docs/`
 - `packages/file-nest` — `@coool/file-nest` 文件存储集成模块（`StorageDriver` 抽象 + `LocalStorageDriver`，`FileService` 只处理字节并返回 `StoredFile`，不落库任何元数据；`FileModule.forRoot/forRootAsync` 全局注册），后端 `FileModule` 消费它；tsup 构建双格式（esm + cjs），VitePress 文档见 `packages/file-nest/docs/`
+- 仓库级目录：`scripts/`（dev 编排、clean、测试巡检、`pr:gate`）、`.github/{workflows,actions,skill-review}`（CI 与评审技能）、`designs/`（视觉稿）；测试组织与覆盖率口径见下文「测试组织约定」
 - `packages/react-view-state` — `@coool/react-view-state` React 视图状态库：`PageStateCache`/`usePageState`（页面级 UI 状态缓存）+ `useScrollMemory`（滚动位置记忆，dom/delegate 两种恢复方式）+ `clearViewCaches`（登出统一清理）；tsup 构建双格式（esm + cjs），前端以 workspace 依赖消费（类型读 `src`，运行时走 `dist`，测试/构建前需先 build）；`packages/react-view-state/README.md` + VitePress 文档见 `packages/react-view-state/docs/`
 
 ## 常用命令（根目录）
@@ -30,7 +31,7 @@ pnpm + Turborepo monorepo（`pnpm-workspace.yaml` 声明 `apps/*` 和 `packages/
 | `pnpm typecheck` | Turbo 跑 typecheck（依赖 `^build`，先构建依赖包） |
 | `pnpm typegen` | 从后端 Swagger spec 重新生成共享契约类型（先 `gen:openapi` 出 spec，再 openapi-typescript） |
 | `pnpm format` | 根目录 prettier 全量格式化 |
-| `pnpm clean` | `scripts/clean.mjs` 清理各工作区 `dist/out/.umi/.umi-production/.mfsu/.swc/coverage/node_modules` 及 `.tsbuildinfo` |
+| `pnpm clean` | `scripts/clean.mjs` 清理各工作区 `dist/out/release/.umi/.umi-production/.mfsu/.swc/coverage/node_modules` 及 `.tsbuildinfo` |
 | `pnpm commit` | commitizen 交互式提交（遵循 Conventional Commits） |
 
 按包执行：
@@ -53,7 +54,7 @@ pnpm --filter @lucy/shared build                              # 构建 shared（
 pnpm --filter @lucy/backend db:migrate / db:revert / db:show  # 数据库迁移
 ```
 
-**filter 名**：backend=`@lucy/backend`、shared=`@lucy/shared`、frontend=`@lucy/frontend`、desktop=`@lucy/desktop`、redis=`@coool/redis-nest`、file-nest=`@coool/file-nest`。
+**filter 名**：backend=`@lucy/backend`、shared=`@lucy/shared`、frontend=`@lucy/frontend`、desktop=`@lucy/desktop`、redis=`@coool/redis-nest`、file-nest=`@coool/file-nest`、react-view-state=`@coool/react-view-state`。
 
 ## 关键约定与注意事项
 
@@ -63,7 +64,6 @@ pnpm --filter @lucy/backend db:migrate / db:revert / db:show  # 数据库迁移
 - **shared 是纯 ESM 包**：`exports.types` 指向 `src/index.ts`（类型直接读源码）、`exports.import` 指向 `dist/index.js`。backend（nodenext）与 frontend（bundler）**类型校验直接读源码，改动源码后 typecheck 无需先构建**；但消费方**构建/运行**（backend build、frontend build/test）仍须先 `pnpm --filter @lucy/shared build`（`import` 走 `dist`）。
 - 后端 lint 脚本自带 `--fix`（`eslint "{src,apps,libs,test,scripts}/**/*.ts" --fix`），前端 `pnpm lint` 同样带 `--fix`。
 - Prettier 配置在根目录 `.prettierrc`（单引号、printWidth 80、尾部逗号 all、organize-imports + packagejson + tailwindcss 插件），由 lint-staged 在提交时执行。
-- 设计规格与实现计划放在 `docs/superpowers/specs|plans/`（superpowers-zh 工作流产物，跨会话复用）。
 
 ## PR 评审流水线
 
@@ -114,14 +114,14 @@ pnpm --filter @lucy/backend db:migrate / db:revert / db:show  # 数据库迁移
 
 | 反馈 | 位置 | 判读 |
 | --- | --- | --- |
-| CI（Build：lint / typecheck、`build` 打包、backend/frontend/redis/shared/file-nest 的 test+coverage、backend e2e、frontend e2e、契约漂移） | Actions `Build` | 全部 job 绿 |
+| CI（Build：lint+typecheck+测试巡检、`build` 打包、backend/frontend/redis/shared/file-nest/react-view-state/desktop 的 test+coverage、backend e2e、frontend e2e、契约漂移、SonarCloud） | Actions `Build` | 全部 job 绿 |
 | Sonar 质量门禁 | SonarCloud 检查 / `get_project_quality_gate_status` | 本仓门禁共 **6 条**：`new_reliability_rating ≤ 1`、`new_security_rating ≤ 1`、`new_maintainability_rating ≤ 1`、`new_coverage ≥ 80`、`new_duplicated_lines_density ≤ 3`、`new_security_hotspots_reviewed = 100%`。重复率的检测范围见 `sonar-project.properties` 的 `sonar.cpd.exclusions`——测试文件与后端 DTO 不参与重复率，但它们仍参与代码规范/漏洞扫描 |
 | 技能评审 | PR **会话评论**（不是行内 review thread） | **仅手动触发**（PR 里评论 `/skill-review`）后才有，未触发时该行恒为空；`gh api repos/<owner>/<repo>/issues/<n>/comments --jq '.[-1].body'` 读**最新一条**，并核对其「评审 commit」是否等于当前 head |
 
 要点：
 
 - 评审评论**每次运行都新发一条、且不会自动关闭**，旧评论里的问题可能早已修好——以最新一条 + head 为准
-- 新增了**没有覆盖率上报**的包内源文件会让门禁红：`packages/redis`、`packages/shared` 的 lcov 已接（见 `sonar-project.properties`），`packages/file-nest` 虽然有自己的 Vitest 用例，但 Build 没有它的测试 job、lcov 也未接；碰这类包要留意
+- 新增了**没有覆盖率上报**的包内源文件会让门禁红：`apps/desktop`（仅 `test/main/**` 计入）与四个 `packages/*` 都已在 Build 里各自有 `test:cov` job，lcov 也全部接进 `sonar.javascript.lcov.reportPaths`；新开一个包必须同时补这两处，否则包内代码在 Sonar 上是 0% 覆盖
 - 用 `mergeable_state` 决定能否直接合：`clean` 可直接合；`dirty` 表示与 master 冲突，**在本地**合 master、解冲突、跑测试后再推；`unstable` 是检查未完成或失败
 
 ### 4. 处置评审（一轮改完，不要边审边改）
@@ -164,11 +164,68 @@ gh api repos/<owner>/<repo>/commits/<head>/status                  # skill-revie
 - 转跟进的小项：开一个收口 PR，正文逐条注明来源 PR；需要独立迁移/设计决策的另开 issue
 - Sonar 里处置过的误报/接受项要写明理由（`change_sonar_issue_status`）
 
+## 测试组织约定（加测试前先读）
+
+测试规模必须随**行为**增长，不能随源码文件数线性膨胀。判断标准只有一条：**新增测试时问「这条行为会独立地破坏吗」，而不是「这个源文件有没有 spec」。**
+
+### 命名与文件边界
+
+spec 文件按**职责域**命名，不按源文件命名。允许新建或拆分 spec 只有三种理由：
+
+1. 单文件超过约 **450 行**（超出后阅读与定位成本压过组织收益）；
+2. 需要**不同的运行环境或 setup**（如 node vs jsdom、真 undici vs mock）；
+3. 需要**文件级 `vi.mock` 且与同域其它模块互斥**——`vi.mock` 是 hoisted 的，同一文件只能有一套；mock 冲突是唯一必须拆文件的硬理由。
+
+反之，下列情况**不要**新建文件，直接并入同域 spec 的对应 `describe`：
+
+- 被测对象是一个小 DTO、纯函数、常量表或单方法工具（< 40 行、< 3 个 `it`）；
+- 只是把某个源文件的 spec 拆成更小的同名文件。
+
+同域合并不用建目录树镜像 `src/`：`test/unit/common/` 不再有 `interceptors/`、`filters/`、`pipes/` 子目录，统一是 `pagination.spec.ts`、`http-envelope.spec.ts` 这类按职责命名的文件。
+
+### 禁止清单
+
+- **不测框架**：Nest 的模块装配、装饰器元数据、`Test.createTestingModule` 能否编译。唯一的例外是**顺序型契约**（如拦截器链顺序、守卫执行顺序）——顺序错了 e2e 也说不出原因，这类可以保留并只钉顺序本身。
+- **不测纯转发**：controller 把参数原样交给 service、hook 把参数原样交给 API 的 `toHaveBeenCalledWith` 断言。这类行为由 e2e 覆盖。
+- **不重复覆盖基类契约**：`PageQueryDto` / `CursorQueryDto` 的边界只在基类所在 spec 钉住，子类 spec 只覆盖自己新增的字段。
+- **不提交 `.only` / `.skip`**：Vitest 配置已设 `allowOnly: false`，巡检脚本也会拦截。
+
+### 门禁
+
+`pnpm test:audit`（`scripts/audit-tests.mjs`）检查六类问题：零断言、纯委托 controller 断言、`.only`、`.skip`/`.todo`、**新增碎片 spec**（< 40 行或 < 3 个 `it`，e2e 除外）、**新增影子 spec**、**目录 spec 数量超预算**（默认 14）。
+
+#### 影子 spec 是本仓防膨胀的主守卫
+
+**影子 spec = spec 文件名与某个 `src/` 文件同名**（`foo.service.spec.ts` 对应 `src/**/foo.service.ts`）。实测每新增 1 个 src 文件会配套新增 1.19 个 spec，增速就来自这里：改代码时最省事的做法就是照着源文件名建一个新 spec，而覆盖率是**聚合口径**（未开 `perFile`），所以「每个新文件都要有专属 spec」从来不是门禁要求，只是习惯。
+
+守卫对**新增**影子 spec 直接判失败，提示改成按能力命名并并入同域文件。确有必要的例外（如需要独立进程/环境）在文件里写 `audit-allow: shadow-spec` 并说明理由。
+
+存量影子与碎片是棘轮式豁免，记在 `scripts/test-audit-baseline.json`，**每条都要有理由**；存量消失后必须删掉对应基线条目，否则会报「基线过期」。重建基线用 `node scripts/audit-tests.mjs --write-baseline`（只在明确接受当前全部存量时使用）。
+
+#### 合并 spec 的正确姿势
+
+按能力合并时，**把整个源文件正文包进一个 `describe` 块**，不要把 `describe` 块单独摘出来拼——文件级 helper（`makeXxx`、共享 `let` 变量、`vi.mock` 之后的 `await import`）都依赖文件作用域，单独摘块会得到一堆 `ReferenceError`。经验证可行的结构：
+
+```ts
+// 顶层 import 去重后上提
+import { ... } from '...';
+
+describe('<能力名>', () => {
+  describe('<源文件名>', () => {
+    // 原文件全部正文（helper + describe）整体缩进搬入
+  });
+});
+```
+
+注意：函数体内 `await import()` 配合 `vi.mock` 的写法无法安全嵌套，这类文件保持独立，不参与合并。
+
+覆盖率与测试文件数无关（按 `src` 行统计），所以合并 spec 不存在覆盖率风险；但合并时**断言必须逐条搬移，不能顺手删减**——分区阈值（如 `src/common/**` 92% lines）就是为挡住这种退化而设的。
+
 ## 架构
 
 ### apps/backend（NestJS）
 
-标准模块化结构，入口 `src/main.ts`，端口 `process.env.PORT ?? 3000`。测试集中管理：单测在 `test/unit/`（镜像 `src/`），e2e 在 `test/e2e/`，共享夹具/脚手架在 `test/support/`（配置见 `vitest.config.ts` / `vitest.e2e.config.ts`）。`AppModule` 装配：`ConfigModule`（全局）、`LoggerModule`（nestjs-pino）、`CommonModule`、TypeORM（`forRootAsync` 读 `DB_*`）、`UsersModule`（内含并 re-export `PasswordModule`）、`RedisModule.forRootAsync`（来自 `@coool/redis-nest`，`useFactory: redisModuleOptions` 读 `REDIS_*`）、`AuthModule`、`AiModule`（依赖 `ModelProviderModule`，按用户配置的模型解析对话客户端；Ollama 仅 tokenizer 计数用）、`FileModule.forRootAsync`（来自 `@coool/file-nest`，读 `FILE_STORAGE`/`UPLOAD_DIR`）、`KnowledgeModule`、`ModelProviderModule`、`HealthModule`。`DocsModule` 由 `main.ts` 挂载（仅非生产环境）。
+标准模块化结构，入口 `src/main.ts`，端口 `process.env.PORT ?? 3000`。测试集中管理：单测在 `test/unit/`（**按能力域组织，不镜像 `src/` 文件树**），e2e 在 `test/e2e/`，共享夹具/脚手架在 `test/support/`（配置见 `vitest.config.ts` / `vitest.e2e.config.ts`）。`AppModule` 装配：`ConfigModule`（全局）、`LoggerModule`（nestjs-pino）、`CommonModule`、TypeORM（`forRootAsync` 读 `DB_*`）、`UsersModule`（内含并 re-export `PasswordModule`）、`RedisModule.forRootAsync`（来自 `@coool/redis-nest`，`useFactory: redisModuleOptions` 读 `REDIS_*`）、`AuthModule`、`AiModule`（依赖 `ModelProviderModule`，按用户配置的模型解析对话客户端；Ollama 仅 tokenizer 计数用）、`FileModule.forRootAsync`（来自 `@coool/file-nest`，读 `FILE_STORAGE`/`UPLOAD_DIR`）、`KnowledgeModule`、`ModelProviderModule`、`HealthModule`。`DocsModule` 由 `main.ts` 挂载（仅非生产环境）。
 
 - **ESM 约定**：见上文「ESM」。
 - **tsx 仅用于 CLI 脚本**（typeorm 迁移、e2e prepare）；`nest build`/`nest start` 走 tsc，会输出 `design:paramtypes`。esbuild 不输出该元数据，因此**后端单测与 e2e** 经 SWC（`unplugin-swc`）转换；Nest 应用本身不经过 SWC。
@@ -224,7 +281,7 @@ Vite + React 19 + TS（strict），Tailwind 4。构建脚本 `tsc -b && vite bui
 - **路由**：TanStack Router 文件式路由（`src/routes/`）：`_auth/login|register`；`_layout/{index,chat,integration,knowledge,users}`；`_layout/integration/model-provider`；`_layout/knowledge/$kbId`。`src/routeTree.gen.ts` 由 `@tanstack/router-plugin` 自动生成，勿手改。
 - **状态/请求**：TanStack Store（`src/stores/auth.ts`）+ TanStack Query（`src/queryClient.ts`）；antd 6 + `@ant-design/pro-components` + ahooks。
 - **别名**：`tsconfig.app.json` 定义 `@/*` → `./src/*` 与 `@test/*` → `./test/*`，由 Vite 8 内置的 `resolve.tsconfigPaths: true` 解析（没有 `vite-tsconfig-paths` 插件）；`@api`/`@bg`/`@components` 等短别名并不存在，统一用 `@/api/...` 这类路径。
-- **目录**：`src/api`（hook-fetch HTTP 客户端）、`src/auth`（AuthProvider）、`src/backgrounds`（视觉特效）、`src/components`、`src/hooks`、`src/routes`、`src/stores`、`src/theme`、`src/assets`；测试集中到 `test/unit/`（镜像 `src/`）、`test/e2e/`、`test/support/`（fixtures + setup）。
+- **目录**：`src/api`（hook-fetch HTTP 客户端）、`src/auth`（AuthProvider）、`src/backgrounds`（视觉特效）、`src/components`、`src/hooks`、`src/routes`、`src/stores`、`src/theme`、`src/assets`；测试集中到 `test/unit/`（**按能力域组织，不镜像 `src/` 文件树**）、`test/e2e/`、`test/support/`（fixtures + setup）。
 - **测试**：Vitest + jsdom + Testing Library。覆盖率门禁 **全局 80%**（与 Sonar new_coverage 对齐），`src/api` / `src/hooks` / `src/stores` / `src/components` / `src/routes` 另有更高分域阈值（`apps/frontend/vitest.config.ts`）；后端全局 80% + 分域阈值（`apps/backend/vitest.config.ts`）。CI 用 `test:cov`，本地推送前由 `.husky/pre-push` 跑同一套门禁。
 - **e2e 冒烟**（`test/e2e/smoke.spec.ts` + `playwright.config.ts`，CI 里是独立 job `frontend-e2e`）：逐个打开全部路由，断言文档标题 / 页面锚点 / 落地路径，并要求**控制台无 error、无未捕获异常**。全程在浏览器网络层拦掉 `/api/**`（连同 `/v1/**` 一起拦，以免隐式依赖上面那处 NODE_ENV 修正），不依赖后端进程。存在的理由：React Compiler 会把 `useCallback(fn, [])` 这类「不依赖响应式值」的回调提升到模块作用域，一旦它捕获了不该捕获的局部变量就只在运行时炸（`ReferenceError` + 整页白屏），而 tsc / lint / vitest 全都发现不了（前端 vitest 用 `@vitejs/plugin-react`，没有加载 React Compiler preset）。本地首次跑需 `pnpm --filter @lucy/frontend exec playwright install chromium`；webServer 显式绑 `127.0.0.1`——vite 默认绑 IPv6，用 `localhost` 探测会看不到已在跑的 dev server，转而自己再启一个并撞端口。
 
@@ -252,10 +309,6 @@ electron-vite v6 三段构建：`main`/`preload` 在 `apps/desktop/src`，`rende
 ### 数据流
 
 前端 `src/api/` 基于 `hook-fetch`：只有一个 `http` 实例（`authHeader` 附加 Bearer，`refreshOn401` 在 401 时单飞刷新并带新 token 重放一次；登录/注册/刷新/SSE 等通过 `extra.skipAuthRefresh` 跳过刷新）；统一解包 `{code,message,data}` 信封，非 0 / 非 2xx 抛 `ApiError`。`src/api/types.ts` 将生成的 `components['schemas']` 导出为易用别名（`LoginRequest`/`LoginResult`/`User` 等）。dev 环境经 Vite proxy 到后端；新增接口时改后端 DTO/实体、跑 `pnpm typegen`，再在 `src/api/` 加客户端函数。
-
-## Superpowers-ZH 中文增强版
-
-本项目已安装 superpowers-zh 技能框架。核心规则：收到任务先检查是否有匹配 skill（哪怕 1% 可能性）、设计先于编码（brainstorming）、测试先于实现（TDD）、验证先于完成。技能清单与用法见用户级全局 AGENTS.md，项目侧只存放规格/计划产物（`docs/superpowers/`）。
 
 ## MCP 工具
 
