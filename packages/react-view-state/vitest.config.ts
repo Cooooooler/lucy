@@ -1,5 +1,6 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
+import { baseTest, coverageBase } from '../../vitest.shared.mjs';
 
 export default defineConfig({
   plugins: [react()],
@@ -11,13 +12,12 @@ export default defineConfig({
     },
     environment: 'jsdom',
     globals: false,
-    allowOnly: false,
+    name: 'react-view-state',
+    ...baseTest,
     setupFiles: ['./test/setup.ts'],
     include: ['test/**/*.{test,spec}.{ts,tsx}'],
     coverage: {
-      provider: 'v8',
-      reporter: ['text', 'json-summary', 'lcov'],
-      reportsDirectory: './coverage',
+      ...coverageBase,
       include: ['src/**/*.{ts,tsx}'],
       // index.ts 是纯 re-export；测试与测试环境桩不计覆盖率
       exclude: [

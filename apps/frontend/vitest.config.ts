@@ -1,6 +1,7 @@
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
+import { baseTest, coverageBase } from '../../vitest.shared.mjs';
 
 const testDir = fileURLToPath(new URL('./test', import.meta.url));
 
@@ -25,13 +26,15 @@ export default defineConfig({
       },
     },
     // 禁用 it.only：否则一次误提交会让 CI 只跑被聚焦的用例仍然全绿
-    allowOnly: false,
+    name: 'frontend',
+    ...baseTest,
+    // 契约别名的类型级断言（test/**/*.test-d.ts）。tsconfig 必须显式指向 app 配置：
+    // 默认读不到（根 tsconfig 只有 project references、files 为空），会静默不检查任何文件。
+    typecheck: { enabled: true, tsconfig: './tsconfig.app.json' },
     setupFiles: ['./test/support/setup.ts'],
     include: ['test/unit/**/*.{test,spec}.{ts,tsx}'],
     coverage: {
-      provider: 'v8',
-      reporter: ['text', 'json-summary', 'lcov'],
-      reportsDirectory: './coverage',
+      ...coverageBase,
       // 只统计有业务逻辑的模块；视觉特效/启动装配/生成代码/纯类型/纯重导出
       // 不纳入覆盖率
       include: ['src/**/*.{ts,tsx}'],

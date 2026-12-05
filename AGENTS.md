@@ -6,7 +6,7 @@ This file provides guidance to coding agents (Command Code / Claude Code) when w
 
 pnpm + Turborepo monorepo（`pnpm-workspace.yaml` 声明 `apps/*` 和 `packages/*`），工作区包统一为 ESM（例外：`apps/desktop` 不声明 `type: module`，Electron main/preload 按 CJS 产出；根 `package.json` 未声明 `type`，`commitlint.config.js` 仍是 CJS）：
 
-- `apps/backend` — NestJS 11（Express），TypeScript ESM（`type: module`，`nodenext`），Vitest 4（unplugin-swc 提供装饰器元数据），PostgreSQL + TypeORM + Redis（经 `@coool/redis-nest`，RedisBloom）+ 文件存储（经 `@coool/file-nest`）
+- `apps/backend` — NestJS 11（Express），TypeScript ESM（`type: module`，`nodenext`），Vitest 5（unplugin-swc 提供装饰器元数据），PostgreSQL + TypeORM + Redis（经 `@coool/redis-nest`，RedisBloom）+ 文件存储（经 `@coool/file-nest`）
 - `apps/frontend` — Vite + React 19 + TypeScript，TanStack Router/Query/Store，antd 6 + ProComponents，Tailwind CSS 4，Vitest + jsdom
 - `apps/desktop` — Electron 桌面端（electron-vite v6）：`main`/`preload` 在 `apps/desktop/src`，`renderer` 直接复用 `apps/frontend` 源码与 Vite 插件；后端仍是独立运行的 NestJS，不打进桌面端
 - `packages/shared` — `@lucy/shared` 共享类型与常量，tsup 构建为纯 ESM（`dist/index.js` + `dist/index.d.ts`）
@@ -27,6 +27,7 @@ pnpm + Turborepo monorepo（`pnpm-workspace.yaml` 声明 `apps/*` 和 `packages/
 | `pnpm lint` | Turbo 跑 lint |
 | `pnpm test` | Turbo 跑测试（**turbo.json 中 test 依赖 build，会先构建**；不带覆盖率） |
 | `pnpm test:cov` | Turbo 跑各包覆盖率门禁（全局 ≥80%，CI 与 pre-push 使用） |
+| `pnpm test:projects` | 根 `vitest.config.ts` 一次跑完 7 个单测 project（统一报告、本地按需跑；CI 与 `pnpm test` 仍走 turbo 逐包） |
 | `pnpm test:audit` | 测试巡检：零断言 / 纯委托 / `.only` / `.skip` |
 | `pnpm typecheck` | Turbo 跑 typecheck（依赖 `^build`，先构建依赖包） |
 | `pnpm typegen` | 从后端 Swagger spec 重新生成共享契约类型（先 `gen:openapi` 出 spec，再 openapi-typescript） |
@@ -59,6 +60,7 @@ pnpm --filter @lucy/backend db:migrate / db:revert / db:show  # 数据库迁移
 ## 关键约定与注意事项
 
 - **提交规范**：Conventional Commits。husky `pre-commit` 先跑 `pnpm typegen` 重新生成共享契约类型，再 `git add packages/shared/src/generated/openapi.ts`，随后 `lint-staged` + `pnpm typecheck` + `pnpm test`；`commit-msg` 跑 commitlint（header ≤120、subject ≤100、type 小写）。推送前的 `pre-push` 会跑 `pnpm typecheck && pnpm test:cov && node scripts/audit-tests.mjs --fail`，本地门禁与 CI 对齐（需要 Redis/Postgres，见 `docker compose up -d`）。
+- **Node 版本**：以 `.nvmrc`（22.19.0）与根 `engines`（`^22.19.0 || ^24.0.0 || >=26.0.0`）为准。vitest 5 的 `engines` 排除了 node 25 这类奇数版，所以在 25 上 `pnpm install` 会报 `Unsupported engine`——是告警而非失败，CI 读 `.nvmrc` 不受影响，但本地建议切到 `.nvmrc` 的版本。
 - **ESM**：所有工作区包 `"type": "module"`（根 `package.json` 未声明，`commitlint.config.js` 是 CJS）。后端 tsconfig 用 `module/moduleResolution: nodenext`，相对导入必须带 `.js` 后缀，`__dirname`/`__filename` 不存在，用 `import.meta.url` 派生（如 `src/db/data-source.ts`）。
 - **不要改动生成文件**：`dist/`、`.turbo/`、前端 `src/routeTree.gen.ts`（TanStack Router 插件生成，已提交但勿手改）、`.tanstack/`、`packages/shared/src/generated/openapi.ts`（openapi-typescript 从后端 Swagger 生成，已提交但勿手改；改后端 DTO/实体后跑 `pnpm typegen` 重新生成）。
 - **shared 是纯 ESM 包**：`exports.types` 指向 `src/index.ts`（类型直接读源码）、`exports.import` 指向 `dist/index.js`。backend（nodenext）与 frontend（bundler）**类型校验直接读源码，改动源码后 typecheck 无需先构建**；但消费方**构建/运行**（backend build、frontend build/test）仍须先 `pnpm --filter @lucy/shared build`（`import` 走 `dist`）。
@@ -220,6 +222,28 @@ describe('<能力名>', () => {
 注意：函数体内 `await import()` 配合 `vi.mock` 的写法无法安全嵌套，这类文件保持独立，不参与合并。
 
 覆盖率与测试文件数无关（按 `src` 行统计），所以合并 spec 不存在覆盖率风险；但合并时**断言必须逐条搬移，不能顺手删减**——分区阈值（如 `src/common/**` 92% lines）就是为挡住这种退化而设的。
+
+### 编排：根 `projects` + 共享脚手架
+
+- **单一来源**：覆盖率 provider/reporter/报告目录与 `allowOnly: false` 收敛在根 `vitest.shared.mts`，9 份配置统一 `import { baseTest, coverageBase } from '../../vitest.shared.mjs'`。**分域阈值与 include/exclude 一律留在各包配置里**——门禁数字要能被单独 review，抽到共享层只会让人改错地方。
+- **每个 project 都有名字**：`backend-unit`、`backend-e2e`、`backend-gen`、`frontend`、`desktop`、`shared`、`redis`、`file-nest`、`react-view-state`，可用 `vitest --project <name>` 单独跑。
+- **根 `vitest.config.ts` 只聚合 7 个单测 project**，故意不收 e2e/gen：它们需要准备好的测试库与 `.env`，收进来会让「本地跑一下单测」直接失败。CI 与 `pnpm test` 仍走 turbo 逐包执行，缓存粒度不变。
+- 共享文件用 `.mts` 而不是 `.ts`：根 `package.json` 没有 `"type": "module"`（`commitlint.config.js` 仍是 CJS），`.ts` 会被 tsc 判成 CJS 而报错。后端是 `nodenext`，相对导入必须写 `.mjs` 后缀，因此 `apps/backend/tsconfig.json` 把 `rootDir` 放宽到 `../..`；**真正的构建由 `tsconfig.build.json` 钉回 `./src`**，别以为那一项可以删。
+
+### 类型级测试（契约漂移的唯一防线）
+
+- **位置**：`packages/shared/test/contract.test-d.ts`（响应信封 / 分页 / 错误码 / SSE 联合收窄 / 出网字段的负向断言）、`apps/frontend/test/unit/api/contract.test-d.ts`（`src/api/types.ts` 别名 ↔ 生成契约一一对应）。
+- **为什么需要**：后端改 DTO → `openapi.ts` 重新生成 → 消费方照样编译通过（只是少个字段或被放宽成可选），直到某个页面读到 `undefined` 才暴露。运行期断言看不出来，只有类型层能拦。
+- **开关**：对应包的 vitest 配置 `typecheck: { enabled: true }`，随 `pnpm test` / `test:cov` 一起跑（吃 turbo 缓存），不需要额外 CI job。
+- **前端必须写 `typecheck.tsconfig: './tsconfig.app.json'`**：默认读 `tsconfig.json`，而它只有 project references、`files: []`——指错会「检查零个文件」并永远绿。
+- `.test-d.ts` 是纯类型文件（没有 `it` 阻塞断言），`scripts/audit-tests.mjs` 的 `TEST_FILE` 天然不收它们，碎片/影子守卫不会误报。
+- **写法约定**：用条件类型把结论收成 `true`/`false` 再 `expectTypeOf<X>().toEqualTypeOf<...>()`；负向断言问「某字段是否在 `keyof` 里」。已用变异测试验证门禁有效（把期望翻成相反值 → `TypeCheckError` 立刻红）。
+
+### jsdom 31 / Vitest 5 的坑（已踩过，别再踩）
+
+- **未挂载元素没有 computed style**：jsdom 31 起 `getComputedStyle(el).paddingLeft` 对未 `appendChild` 的元素返回空串（30 时返回内联值）。凡是靠 padding 计算布局的用例，夹具必须把元素挂进 `document.body`。
+- **`calc()` 会被解析重排**：同一表达式经 DOM 往返后序列化不同（`(100% - 32px) / 3` → `33.3333% - 10.6667px`），按字面量断言 `style.width` 会假红。正确姿势是让期望值也过一次 DOM 序列化（`probe.style.width = ...`）再比对。
+- Vitest 5 默认开启 `clearMocks`；未 await 的异步断言直接失败；`vi.mock` 必须在顶层；覆盖率 glob 不再继承 `perFile`、include/exclude 匹配更精确。升级时先跑 `pnpm test:cov` 比跑 `pnpm test` 更容易暴露问题。
 
 ## 架构
 

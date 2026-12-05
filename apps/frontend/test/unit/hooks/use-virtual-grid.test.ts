@@ -37,6 +37,9 @@ function makeSizedScrollElement(initialWidth: number): {
   setWidth: (width: number) => void;
 } {
   const element = document.createElement('div');
+  // jsdom 31 起，getComputedStyle 对未挂载元素不再返回内联样式推导值
+  // （paddingLeft 为 ""），而实现要靠它扣掉滚动容器的内边距，故必须挂进文档。
+  document.body.appendChild(element);
   let clientWidth = initialWidth;
   Object.defineProperty(element, 'clientWidth', {
     get: () => clientWidth,

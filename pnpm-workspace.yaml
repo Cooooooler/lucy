@@ -7,6 +7,11 @@ packages:
 ignoredBuiltDependencies:
   - electron-winstaller
 
+# @swc/core 的 postinstall 负责校验/补齐平台原生绑定。它被 pnpm 10 默认拦下时虽然仍能跑
+# （swc 走 optional 平台包），但每次 install 都会提示 approve-builds；显式放行以消除噪音。
+onlyBuiltDependencies:
+  - '@swc/core'
+
 # 已知的开发期 peer 漂移（不影响运行时），显式放行以消除安装噪音：
 # - openapi-typescript 仍声明 typescript ^5，仓库统一用 TS 6
 # - @commitlint/read 的传递依赖期望 conventional-commits-parser ^7，实际 6.x

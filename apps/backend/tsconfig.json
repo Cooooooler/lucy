@@ -16,6 +16,10 @@
       "@/*": ["./src/*"],
       "@test/*": ["./test/*"]
     },
+    // 共享的 vitest 脚手架在仓库根（vitest.shared.mts）：nodenext 下相对导入必须带
+    // .mjs 后缀，而 tsc 会把被导入的根文件纳入 program，超出默认根目录（apps/backend）
+    // 就报 TS6059。这里放宽 rootDir；真正的构建由 tsconfig.build.json 重新钉回 ./src。
+    "rootDir": "../..",
     "outDir": "./dist",
     "incremental": true,
     // NestJS 依赖构造器外的属性初始化（@Inject/装饰器注入），保留为 false

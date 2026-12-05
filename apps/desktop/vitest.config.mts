@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import { baseTest, coverageBase } from '../../vitest.shared.mjs';
 
 /**
  * 桌面端（Electron 主进程）单测配置。
@@ -14,11 +15,10 @@ export default defineConfig({
     globals: false,
     include: ['test/**/*.test.ts'],
     // CI 上出现 it.only 会静默吞掉其余用例，直接判失败
-    allowOnly: false,
+    name: 'desktop',
+    ...baseTest,
     coverage: {
-      provider: 'v8',
-      reporter: ['text', 'json-summary', 'lcov'],
-      reportsDirectory: './coverage',
+      ...coverageBase,
       include: ['src/**/*.ts'],
       exclude: [
         'src/**/*.test.ts',
