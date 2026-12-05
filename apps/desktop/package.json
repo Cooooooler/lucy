@@ -22,12 +22,12 @@
   "devDependencies": {
     "@lucy/shared": "workspace:*",
     "@rolldown/plugin-babel": "^0.2.4",
-    "@vitest/coverage-v8": "4.1.10",
+    "@vitest/coverage-v8": "5.1.2",
     "babel-plugin-react-compiler": "^1.0.0",
     "electron": "^45.4.1",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "vite": "8.2.0",
-    "vitest": "4.1.10"
+    "vitest": "5.1.2"
   }
 }

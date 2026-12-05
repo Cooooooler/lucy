@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import swc from 'unplugin-swc';
 import { defineConfig } from 'vitest/config';
+import { baseTest } from '../../vitest.shared.mjs';
 import {
   E2E_DB_HOST,
   E2E_DB_NAME,
@@ -26,17 +27,15 @@ export default defineConfig({
   test: {
     environment: 'node',
     globals: true,
-    allowOnly: false,
+    name: 'backend-e2e',
+    ...baseTest,
     include: ['test/e2e/**/*.e2e-spec.ts'],
     // 与单测同一份 env 注入：envValidationSchema 里 JWT_SECRET / MODEL_PROVIDER_SECRET_KEY
     // 是 required，而 AppModule 在模块求值时就执行 ConfigModule.forRoot() 并校验。
     // 此前这里漏配，导致「本地有 apps/backend/.env 才跑得起来、CI 与干净检出直接失败」。
     // 第二项是测试库体检：库没准备过（或没迁移）就直接失败并提示先跑 prepare，
     // 而不是拿着过期库跑出一堆诡异断言失败。
-    setupFiles: [
-      './test/support/setup.ts',
-      './test/support/require-e2e-db.ts',
-    ],
+    setupFiles: ['./test/support/setup.ts', './test/support/require-e2e-db.ts'],
     /**
      * 所有 e2e spec 共用**同一个**测试库，并行跑会互相踩：各 spec 都在注册/删除自己的
      * `e2e_*` 账号，`users.email` 上还有唯一约束与 CHECK，同时插入同一批数据会出

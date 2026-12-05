@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import swc from 'unplugin-swc';
 import { defineConfig } from 'vitest/config';
+import { baseTest, coverageBase } from '../../vitest.shared.mjs';
 
 const srcDir = fileURLToPath(new URL('./src', import.meta.url));
 const testDir = fileURLToPath(new URL('./test', import.meta.url));
@@ -19,13 +20,12 @@ export default defineConfig({
     environment: 'node',
     globals: true,
     // 提交 it.only 会让 CI 只跑一个用例却仍然全绿；这里直接禁用（Vitest 默认允许）
-    allowOnly: false,
+    name: 'backend-unit',
+    ...baseTest,
     include: ['test/unit/**/*.spec.ts'],
     setupFiles: ['./test/support/setup.ts'],
     coverage: {
-      provider: 'v8',
-      reporter: ['text', 'json-summary', 'lcov'],
-      reportsDirectory: './coverage',
+      ...coverageBase,
       include: ['src/**/*.ts'],
       exclude: [
         'src/**/*.spec.ts',
@@ -55,7 +55,12 @@ export default defineConfig({
         functions: 80,
         branches: 80,
         statements: 80,
-        'src/auth/**': { lines: 90, functions: 90, branches: 88, statements: 90 },
+        'src/auth/**': {
+          lines: 90,
+          functions: 90,
+          branches: 88,
+          statements: 90,
+        },
         'src/ai/**': { lines: 95, functions: 90, branches: 88, statements: 92 },
         'src/common/**': {
           lines: 92,

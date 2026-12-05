@@ -1,5 +1,9 @@
 import { VirtualCardGrid } from '@/components/card-list/VirtualCardGrid';
-import { GRID_TOP_GAP } from '@/components/grid-layout';
+import {
+  columnWidthOperand,
+  computeGridLayout,
+  GRID_TOP_GAP,
+} from '@/components/grid-layout';
 import { render, screen, waitFor } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import type { ComponentProps } from 'react';
@@ -35,6 +39,8 @@ const renderProbe = (item: ProbeItem) => (
 /** 宽度可控的滚动容器（jsdom 没有布局盒，clientWidth 恒为 0） */
 function makeSizedElement(clientWidth: number): HTMLDivElement {
   const element = document.createElement('div');
+  // jsdom 31 起，getComputedStyle 对未挂载元素不再返回内联样式推导值，挂进文档才能读到 padding
+  document.body.appendChild(element);
   Object.defineProperty(element, 'clientWidth', {
     value: clientWidth,
     configurable: true,
@@ -111,16 +117,21 @@ describe('VirtualCardGrid', () => {
     expect(skeletons).toHaveLength(6);
     // 加载态下条目内容不出现（骨架负责占位）
     expect(screen.queryByTestId('probe-a')).not.toBeInTheDocument();
+    // jsdom 31 会解析并重排 calc()：同一表达式经 DOM 往返后序列化结果不同
+    // （`(100% - 32px) / 3` → `33.3333% - 10.6667px`）。先让期望值走一遍同样的序列化，
+    // 再与骨架比对——旧实现多扣一次 PageShell padding 时两者不相等，原断言语义不变。
+    const layout = computeGridLayout(1000);
+    const probe = document.createElement('div');
+    probe.style.width = `calc(${columnWidthOperand(layout.columns, layout.gap)})`;
+
     // 与卡片同一等高约束：否则冷加载完成瞬间会跳高
     for (const skeleton of skeletons) {
       // 骨架是单个空 div：不再挂 antd Card/Skeleton 的嵌套子结构
       expect(skeleton.childElementCount).toBe(0);
       expect(skeleton.style.height).toBe('210px');
       // 列宽只减列间距（gap 16 × 2 = 32px）：容器的 padding 由 PageShell 承担，
-      // 卡片的 100% 已是内容盒宽度。若再扣一次 2·padding（旧实现的 bug），这里会出现 96px。
-      expect(skeleton.style.width).toContain('100%');
-      expect(skeleton.style.width).toContain('32px');
-      expect(skeleton.style.width).not.toContain('96px');
+      // 卡片的 100% 已是内容盒宽度。若再扣一次 2·padding（旧实现的 bug），此处会不等。
+      expect(skeleton.style.width).toBe(probe.style.width);
     }
 
     // 顶部留白与虚拟网格同源（paddingStart: GRID_TOP_GAP）：少了这段，
