@@ -53,6 +53,18 @@ const DEFAULT_MAX_SPECS_PER_DIR = 14;
 const IT_BLOCK = /^\s*(?:it|test)(?:\.each)?\s*\(/gm;
 // e2e 常见「一个 it + 循环遍历全路由」的写法，行数与该形状无关，不参与碎片判定
 const E2E_PATH = /(^|\/)test\/e2e\//;
+// 影子守卫：spec 文件名与某个源文件名相同时，它就是「跟着源文件长出来」的文件。
+// 这是测试数量随源文件线性膨胀的直接机制（实测每新增 1 个 src 文件配套 1.19 个 spec）。
+// 覆盖率是聚合口径（未开 perFile），所以「新加函数必须新加文件」并非门禁要求，
+// 而是习惯；这里把习惯的默认路径切断。
+const SHADOW_SOURCES = [
+  { testRoot: 'apps/backend/test', srcRoot: 'apps/backend/src' },
+  { testRoot: 'apps/frontend/test', srcRoot: 'apps/frontend/src' },
+  { testRoot: 'apps/desktop/test', srcRoot: 'apps/desktop/src' },
+];
+// 显式豁免：在文件里写 `audit-allow: shadow-spec` 并说明理由
+const ALLOW_SHADOW = /audit-allow:\s*shadow-spec/;
+const SRC_FILE = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
 
 async function* walk(dir) {
   let entries;
@@ -66,6 +78,22 @@ async function* walk(dir) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) yield* walk(full);
     else if (TEST_FILE.test(entry.name)) yield full;
+  }
+}
+
+/** 与 walk 相同但不按测试文件过滤，用于收集源文件名 */
+async function* walkAll(dir) {
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (SKIP_DIRS.has(entry.name)) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) yield* walkAll(full);
+    else yield full;
   }
 }
 
@@ -85,8 +113,31 @@ const delegationOnly = [];
 const focused = [];
 const skipped = [];
 const fragments = [];
+const shadowSpecs = [];
 const perDir = new Map();
 let total = 0;
+
+/** 收集每个应用 src/ 下的文件名 stem，用于识别「影子 spec」 */
+const srcStems = new Map();
+for (const { srcRoot } of SHADOW_SOURCES) {
+  const stems = new Set();
+  for await (const file of walkAll(path.join(ROOT, srcRoot))) {
+    if (!SRC_FILE.test(file)) continue;
+    stems.add(path.basename(file).replace(SRC_FILE, ''));
+  }
+  srcStems.set(srcRoot, stems);
+}
+
+/** 该 spec 是否是某个源文件的影子（文件名去掉 .spec/.test 后与源文件 stem 相同） */
+function shadowOwnerOf(file) {
+  const stem = path.basename(file).replace(/\.(spec|test)\.[cm]?[jt]sx?$/, '');
+  for (const { testRoot, srcRoot } of SHADOW_SOURCES) {
+    const absTest = path.join(ROOT, testRoot);
+    if (!file.startsWith(absTest)) continue;
+    if (srcStems.get(srcRoot)?.has(stem)) return srcRoot;
+  }
+  return null;
+}
 
 for (const target of TARGETS) {
   for await (const file of walk(path.join(ROOT, target))) {
@@ -118,6 +169,11 @@ for (const target of TARGETS) {
       }
     }
 
+    if (!E2E_PATH.test(rel) && !ALLOW_SHADOW.test(raw)) {
+      const owner = shadowOwnerOf(file);
+      if (owner) shadowSpecs.push({ file: rel, srcRoot: owner });
+    }
+
     const dir = path.dirname(rel);
     perDir.set(dir, (perDir.get(dir) ?? 0) + 1);
   }
@@ -126,12 +182,13 @@ for (const target of TARGETS) {
 /** 基线：存量豁免。每条碎片都要理由，否则等于把守卫关掉。 */
 async function readBaseline() {
   if (!existsSync(BASELINE_PATH)) {
-    return { maxSpecsPerDir: {}, fragments: {} };
+    return { maxSpecsPerDir: {}, fragments: {}, shadows: {} };
   }
   const parsed = JSON.parse(await readFile(BASELINE_PATH, 'utf8'));
   return {
     maxSpecsPerDir: parsed.maxSpecsPerDir ?? {},
     fragments: parsed.fragments ?? {},
+    shadows: parsed.shadows ?? {},
   };
 }
 
@@ -140,6 +197,12 @@ const newFragments = fragments.filter((f) => !(f.file in baseline.fragments));
 const baselineFiles = new Set(fragments.map((f) => f.file));
 const staleFragments = Object.keys(baseline.fragments).filter(
   (file) => !baselineFiles.has(file),
+);
+
+const newShadows = shadowSpecs.filter((s) => !(s.file in baseline.shadows));
+const shadowFiles = new Set(shadowSpecs.map((s) => s.file));
+const staleShadows = Object.keys(baseline.shadows).filter(
+  (file) => !shadowFiles.has(file),
 );
 
 const overBudget = [];
@@ -158,12 +221,20 @@ if (process.argv.includes('--write-baseline')) {
     fragments: Object.fromEntries(
       fragments
         .sort((a, b) => a.file.localeCompare(b.file))
-        .map((f) => [f.file, '存量碎片，合并进同域 spec 后删除本条目']),
+        .map((f) => [f.file, baseline.fragments[f.file] ?? '存量碎片，待合并']),
+    ),
+    shadows: Object.fromEntries(
+      shadowSpecs
+        .sort((a, b) => a.file.localeCompare(b.file))
+        .map((s) => [
+          s.file,
+          baseline.shadows[s.file] ?? '存量影子 spec，待按能力合并',
+        ]),
     ),
   };
   await writeFile(BASELINE_PATH, JSON.stringify(next, null, 2) + '\n');
   console.log(
-    `已写入基线：${Object.keys(next.fragments).length} 条存量碎片、${Object.keys(next.maxSpecsPerDir).length} 个超预算目录`,
+    `已写入基线：${Object.keys(next.fragments).length} 条存量碎片、${Object.keys(next.shadows).length} 条存量影子 spec、${Object.keys(next.maxSpecsPerDir).length} 个超预算目录`,
   );
   process.exit(0);
 }
@@ -205,15 +276,34 @@ if (staleFragments.length > 0) {
   );
   for (const file of staleFragments) console.log(`  - ${file}`);
 }
+if (newShadows.length > 0) {
+  console.log(
+    `\n新增影子 spec（${newShadows.length}）——spec 文件名不要跟随源文件，按能力命名并合并进同域文件：`,
+  );
+  for (const s of newShadows) console.log(`  - ${s.file}`);
+}
+if (staleShadows.length > 0) {
+  console.log(
+    `\n影子基线过期（${staleShadows.length}）——这些文件已按能力改名/合并，删掉对应条目：`,
+  );
+  for (const file of staleShadows) console.log(`  - ${file}`);
+}
 const hardViolations =
   zeroAssertion.length +
   delegationOnly.length +
   focused.length +
   skipped.length +
   newFragments.length +
-  overBudget.length;
-if (hardViolations === 0 && staleFragments.length === 0) {
-  console.log('未发现零断言、纯委托、聚焦、跳过、新增碎片或超预算目录。');
+  overBudget.length +
+  newShadows.length;
+if (
+  hardViolations === 0 &&
+  staleFragments.length === 0 &&
+  staleShadows.length === 0
+) {
+  console.log(
+    '未发现零断言、纯委托、聚焦、跳过、新增碎片、新增影子或超预算目录。',
+  );
 }
 
 if (process.argv.includes('--fail') && hardViolations > 0) {

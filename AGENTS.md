@@ -192,9 +192,32 @@ spec 文件按**职责域**命名，不按源文件命名。允许新建或拆�
 
 ### 门禁
 
-`pnpm test:audit`（`scripts/audit-tests.mjs`）检查六类问题：零断言、纯委托 controller 断言、`.only`、`.skip`/`.todo`、**新增碎片 spec**（< 40 行或 < 3 个 `it`，e2e 除外）、**目录 spec 数量超预算**（默认 14）。
+`pnpm test:audit`（`scripts/audit-tests.mjs`）检查六类问题：零断言、纯委托 controller 断言、`.only`、`.skip`/`.todo`、**新增碎片 spec**（< 40 行或 < 3 个 `it`，e2e 除外）、**新增影子 spec**、**目录 spec 数量超预算**（默认 14）。
 
-碎片与超预算是棘轮式守卫：存量豁免写在 `scripts/test-audit-baseline.json`，**每条都要有理由**；新增违规直接判失败。存量清零后删掉对应基线条目——留着会报「基线过期」。重建基线用 `node scripts/audit-tests.mjs --write-baseline`（只在明确接受当前全部存量时使用）。
+#### 影子 spec 是本仓防膨胀的主守卫
+
+**影子 spec = spec 文件名与某个 `src/` 文件同名**（`foo.service.spec.ts` 对应 `src/**/foo.service.ts`）。实测每新增 1 个 src 文件会配套新增 1.19 个 spec，增速就来自这里：改代码时最省事的做法就是照着源文件名建一个新 spec，而覆盖率是**聚合口径**（未开 `perFile`），所以「每个新文件都要有专属 spec」从来不是门禁要求，只是习惯。
+
+守卫对**新增**影子 spec 直接判失败，提示改成按能力命名并并入同域文件。确有必要的例外（如需要独立进程/环境）在文件里写 `audit-allow: shadow-spec` 并说明理由。
+
+存量影子与碎片是棘轮式豁免，记在 `scripts/test-audit-baseline.json`，**每条都要有理由**；存量消失后必须删掉对应基线条目，否则会报「基线过期」。重建基线用 `node scripts/audit-tests.mjs --write-baseline`（只在明确接受当前全部存量时使用）。
+
+#### 合并 spec 的正确姿势
+
+按能力合并时，**把整个源文件正文包进一个 `describe` 块**，不要把 `describe` 块单独摘出来拼——文件级 helper（`makeXxx`、共享 `let` 变量、`vi.mock` 之后的 `await import`）都依赖文件作用域，单独摘块会得到一堆 `ReferenceError`。经验证可行的结构：
+
+```ts
+// 顶层 import 去重后上提
+import { ... } from '...';
+
+describe('<能力名>', () => {
+  describe('<源文件名>', () => {
+    // 原文件全部正文（helper + describe）整体缩进搬入
+  });
+});
+```
+
+注意：函数体内 `await import()` 配合 `vi.mock` 的写法无法安全嵌套，这类文件保持独立，不参与合并。
 
 覆盖率与测试文件数无关（按 `src` 行统计），所以合并 spec 不存在覆盖率风险；但合并时**断言必须逐条搬移，不能顺手删减**——分区阈值（如 `src/common/**` 92% lines）就是为挡住这种退化而设的。
 
@@ -202,7 +225,7 @@ spec 文件按**职责域**命名，不按源文件命名。允许新建或拆�
 
 ### apps/backend（NestJS）
 
-标准模块化结构，入口 `src/main.ts`，端口 `process.env.PORT ?? 3000`。测试集中管理：单测在 `test/unit/`（镜像 `src/`），e2e 在 `test/e2e/`，共享夹具/脚手架在 `test/support/`（配置见 `vitest.config.ts` / `vitest.e2e.config.ts`）。`AppModule` 装配：`ConfigModule`（全局）、`LoggerModule`（nestjs-pino）、`CommonModule`、TypeORM（`forRootAsync` 读 `DB_*`）、`UsersModule`（内含并 re-export `PasswordModule`）、`RedisModule.forRootAsync`（来自 `@coool/redis-nest`，`useFactory: redisModuleOptions` 读 `REDIS_*`）、`AuthModule`、`AiModule`（依赖 `ModelProviderModule`，按用户配置的模型解析对话客户端；Ollama 仅 tokenizer 计数用）、`FileModule.forRootAsync`（来自 `@coool/file-nest`，读 `FILE_STORAGE`/`UPLOAD_DIR`）、`KnowledgeModule`、`ModelProviderModule`、`HealthModule`。`DocsModule` 由 `main.ts` 挂载（仅非生产环境）。
+标准模块化结构，入口 `src/main.ts`，端口 `process.env.PORT ?? 3000`。测试集中管理：单测在 `test/unit/`（**按能力域组织，不镜像 `src/` 文件树**），e2e 在 `test/e2e/`，共享夹具/脚手架在 `test/support/`（配置见 `vitest.config.ts` / `vitest.e2e.config.ts`）。`AppModule` 装配：`ConfigModule`（全局）、`LoggerModule`（nestjs-pino）、`CommonModule`、TypeORM（`forRootAsync` 读 `DB_*`）、`UsersModule`（内含并 re-export `PasswordModule`）、`RedisModule.forRootAsync`（来自 `@coool/redis-nest`，`useFactory: redisModuleOptions` 读 `REDIS_*`）、`AuthModule`、`AiModule`（依赖 `ModelProviderModule`，按用户配置的模型解析对话客户端；Ollama 仅 tokenizer 计数用）、`FileModule.forRootAsync`（来自 `@coool/file-nest`，读 `FILE_STORAGE`/`UPLOAD_DIR`）、`KnowledgeModule`、`ModelProviderModule`、`HealthModule`。`DocsModule` 由 `main.ts` 挂载（仅非生产环境）。
 
 - **ESM 约定**：见上文「ESM」。
 - **tsx 仅用于 CLI 脚本**（typeorm 迁移、e2e prepare）；`nest build`/`nest start` 走 tsc，会输出 `design:paramtypes`。esbuild 不输出该元数据，因此**后端单测与 e2e** 经 SWC（`unplugin-swc`）转换；Nest 应用本身不经过 SWC。
@@ -258,7 +281,7 @@ Vite + React 19 + TS（strict），Tailwind 4。构建脚本 `tsc -b && vite bui
 - **路由**：TanStack Router 文件式路由（`src/routes/`）：`_auth/login|register`；`_layout/{index,chat,integration,knowledge,users}`；`_layout/integration/model-provider`；`_layout/knowledge/$kbId`。`src/routeTree.gen.ts` 由 `@tanstack/router-plugin` 自动生成，勿手改。
 - **状态/请求**：TanStack Store（`src/stores/auth.ts`）+ TanStack Query（`src/queryClient.ts`）；antd 6 + `@ant-design/pro-components` + ahooks。
 - **别名**：`tsconfig.app.json` 定义 `@/*` → `./src/*` 与 `@test/*` → `./test/*`，由 Vite 8 内置的 `resolve.tsconfigPaths: true` 解析（没有 `vite-tsconfig-paths` 插件）；`@api`/`@bg`/`@components` 等短别名并不存在，统一用 `@/api/...` 这类路径。
-- **目录**：`src/api`（hook-fetch HTTP 客户端）、`src/auth`（AuthProvider）、`src/backgrounds`（视觉特效）、`src/components`、`src/hooks`、`src/routes`、`src/stores`、`src/theme`、`src/assets`；测试集中到 `test/unit/`（镜像 `src/`）、`test/e2e/`、`test/support/`（fixtures + setup）。
+- **目录**：`src/api`（hook-fetch HTTP 客户端）、`src/auth`（AuthProvider）、`src/backgrounds`（视觉特效）、`src/components`、`src/hooks`、`src/routes`、`src/stores`、`src/theme`、`src/assets`；测试集中到 `test/unit/`（**按能力域组织，不镜像 `src/` 文件树**）、`test/e2e/`、`test/support/`（fixtures + setup）。
 - **测试**：Vitest + jsdom + Testing Library。覆盖率门禁 **全局 80%**（与 Sonar new_coverage 对齐），`src/api` / `src/hooks` / `src/stores` / `src/components` / `src/routes` 另有更高分域阈值（`apps/frontend/vitest.config.ts`）；后端全局 80% + 分域阈值（`apps/backend/vitest.config.ts`）。CI 用 `test:cov`，本地推送前由 `.husky/pre-push` 跑同一套门禁。
 - **e2e 冒烟**（`test/e2e/smoke.spec.ts` + `playwright.config.ts`，CI 里是独立 job `frontend-e2e`）：逐个打开全部路由，断言文档标题 / 页面锚点 / 落地路径，并要求**控制台无 error、无未捕获异常**。全程在浏览器网络层拦掉 `/api/**`（连同 `/v1/**` 一起拦，以免隐式依赖上面那处 NODE_ENV 修正），不依赖后端进程。存在的理由：React Compiler 会把 `useCallback(fn, [])` 这类「不依赖响应式值」的回调提升到模块作用域，一旦它捕获了不该捕获的局部变量就只在运行时炸（`ReferenceError` + 整页白屏），而 tsc / lint / vitest 全都发现不了（前端 vitest 用 `@vitejs/plugin-react`，没有加载 React Compiler preset）。本地首次跑需 `pnpm --filter @lucy/frontend exec playwright install chromium`；webServer 显式绑 `127.0.0.1`——vite 默认绑 IPv6，用 `localhost` 探测会看不到已在跑的 dev server，转而自己再启一个并撞端口。
 
