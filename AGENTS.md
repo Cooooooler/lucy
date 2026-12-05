@@ -12,6 +12,7 @@ pnpm + Turborepo monorepo（`pnpm-workspace.yaml` 声明 `apps/*` 和 `packages/
 - `packages/shared` — `@lucy/shared` 共享类型与常量，tsup 构建为纯 ESM（`dist/index.js` + `dist/index.d.ts`）
 - `packages/redis` — `@coool/redis-nest` 自研 NestJS Redis 集成模块（ioredis：连接管理/序列化/DI/多数据源/统一异常/`RedisService.raw` 逃生舱），后端 `RedisModule` 消费它；`packages/redis/README.md` + VitePress 文档见 `packages/redis/docs/`
 - `packages/file-nest` — `@coool/file-nest` 文件存储集成模块（`StorageDriver` 抽象 + `LocalStorageDriver`，`FileService` 只处理字节并返回 `StoredFile`，不落库任何元数据；`FileModule.forRoot/forRootAsync` 全局注册），后端 `FileModule` 消费它；tsup 构建双格式（esm + cjs），VitePress 文档见 `packages/file-nest/docs/`
+- 仓库级目录：`scripts/`（dev 编排、clean、测试巡检、`pr:gate`）、`docs/case`、`docs/testing-strategy.md`（测试分层与覆盖率口径，加代码前先读）、`.github/{workflows,actions,skill-review}`（CI 与评审技能）、`designs/`（视觉稿）
 - `packages/react-view-state` — `@coool/react-view-state` React 视图状态库：`PageStateCache`/`usePageState`（页面级 UI 状态缓存）+ `useScrollMemory`（滚动位置记忆，dom/delegate 两种恢复方式）+ `clearViewCaches`（登出统一清理）；tsup 构建双格式（esm + cjs），前端以 workspace 依赖消费（类型读 `src`，运行时走 `dist`，测试/构建前需先 build）；`packages/react-view-state/README.md` + VitePress 文档见 `packages/react-view-state/docs/`
 
 ## 常用命令（根目录）
@@ -30,7 +31,7 @@ pnpm + Turborepo monorepo（`pnpm-workspace.yaml` 声明 `apps/*` 和 `packages/
 | `pnpm typecheck` | Turbo 跑 typecheck（依赖 `^build`，先构建依赖包） |
 | `pnpm typegen` | 从后端 Swagger spec 重新生成共享契约类型（先 `gen:openapi` 出 spec，再 openapi-typescript） |
 | `pnpm format` | 根目录 prettier 全量格式化 |
-| `pnpm clean` | `scripts/clean.mjs` 清理各工作区 `dist/out/.umi/.umi-production/.mfsu/.swc/coverage/node_modules` 及 `.tsbuildinfo` |
+| `pnpm clean` | `scripts/clean.mjs` 清理各工作区 `dist/out/release/.umi/.umi-production/.mfsu/.swc/coverage/node_modules` 及 `.tsbuildinfo` |
 | `pnpm commit` | commitizen 交互式提交（遵循 Conventional Commits） |
 
 按包执行：
@@ -53,7 +54,7 @@ pnpm --filter @lucy/shared build                              # 构建 shared（
 pnpm --filter @lucy/backend db:migrate / db:revert / db:show  # 数据库迁移
 ```
 
-**filter 名**：backend=`@lucy/backend`、shared=`@lucy/shared`、frontend=`@lucy/frontend`、desktop=`@lucy/desktop`、redis=`@coool/redis-nest`、file-nest=`@coool/file-nest`。
+**filter 名**：backend=`@lucy/backend`、shared=`@lucy/shared`、frontend=`@lucy/frontend`、desktop=`@lucy/desktop`、redis=`@coool/redis-nest`、file-nest=`@coool/file-nest`、react-view-state=`@coool/react-view-state`。
 
 ## 关键约定与注意事项
 
@@ -63,7 +64,6 @@ pnpm --filter @lucy/backend db:migrate / db:revert / db:show  # 数据库迁移
 - **shared 是纯 ESM 包**：`exports.types` 指向 `src/index.ts`（类型直接读源码）、`exports.import` 指向 `dist/index.js`。backend（nodenext）与 frontend（bundler）**类型校验直接读源码，改动源码后 typecheck 无需先构建**；但消费方**构建/运行**（backend build、frontend build/test）仍须先 `pnpm --filter @lucy/shared build`（`import` 走 `dist`）。
 - 后端 lint 脚本自带 `--fix`（`eslint "{src,apps,libs,test,scripts}/**/*.ts" --fix`），前端 `pnpm lint` 同样带 `--fix`。
 - Prettier 配置在根目录 `.prettierrc`（单引号、printWidth 80、尾部逗号 all、organize-imports + packagejson + tailwindcss 插件），由 lint-staged 在提交时执行。
-- 设计规格与实现计划放在 `docs/superpowers/specs|plans/`（superpowers-zh 工作流产物，跨会话复用）。
 
 ## PR 评审流水线
 
@@ -114,14 +114,14 @@ pnpm --filter @lucy/backend db:migrate / db:revert / db:show  # 数据库迁移
 
 | 反馈 | 位置 | 判读 |
 | --- | --- | --- |
-| CI（Build：lint / typecheck、`build` 打包、backend/frontend/redis/shared/file-nest 的 test+coverage、backend e2e、frontend e2e、契约漂移） | Actions `Build` | 全部 job 绿 |
+| CI（Build：lint+typecheck+测试巡检、`build` 打包、backend/frontend/redis/shared/file-nest/react-view-state/desktop 的 test+coverage、backend e2e、frontend e2e、契约漂移、SonarCloud） | Actions `Build` | 全部 job 绿 |
 | Sonar 质量门禁 | SonarCloud 检查 / `get_project_quality_gate_status` | 本仓门禁共 **6 条**：`new_reliability_rating ≤ 1`、`new_security_rating ≤ 1`、`new_maintainability_rating ≤ 1`、`new_coverage ≥ 80`、`new_duplicated_lines_density ≤ 3`、`new_security_hotspots_reviewed = 100%`。重复率的检测范围见 `sonar-project.properties` 的 `sonar.cpd.exclusions`——测试文件与后端 DTO 不参与重复率，但它们仍参与代码规范/漏洞扫描 |
 | 技能评审 | PR **会话评论**（不是行内 review thread） | **仅手动触发**（PR 里评论 `/skill-review`）后才有，未触发时该行恒为空；`gh api repos/<owner>/<repo>/issues/<n>/comments --jq '.[-1].body'` 读**最新一条**，并核对其「评审 commit」是否等于当前 head |
 
 要点：
 
 - 评审评论**每次运行都新发一条、且不会自动关闭**，旧评论里的问题可能早已修好——以最新一条 + head 为准
-- 新增了**没有覆盖率上报**的包内源文件会让门禁红：`packages/redis`、`packages/shared` 的 lcov 已接（见 `sonar-project.properties`），`packages/file-nest` 虽然有自己的 Vitest 用例，但 Build 没有它的测试 job、lcov 也未接；碰这类包要留意
+- 新增了**没有覆盖率上报**的包内源文件会让门禁红：`apps/desktop`（仅 `test/main/**` 计入）与四个 `packages/*` 都已在 Build 里各自有 `test:cov` job，lcov 也全部接进 `sonar.javascript.lcov.reportPaths`；新开一个包必须同时补这两处，否则包内代码在 Sonar 上是 0% 覆盖
 - 用 `mergeable_state` 决定能否直接合：`clean` 可直接合；`dirty` 表示与 master 冲突，**在本地**合 master、解冲突、跑测试后再推；`unstable` 是检查未完成或失败
 
 ### 4. 处置评审（一轮改完，不要边审边改）
@@ -252,10 +252,6 @@ electron-vite v6 三段构建：`main`/`preload` 在 `apps/desktop/src`，`rende
 ### 数据流
 
 前端 `src/api/` 基于 `hook-fetch`：只有一个 `http` 实例（`authHeader` 附加 Bearer，`refreshOn401` 在 401 时单飞刷新并带新 token 重放一次；登录/注册/刷新/SSE 等通过 `extra.skipAuthRefresh` 跳过刷新）；统一解包 `{code,message,data}` 信封，非 0 / 非 2xx 抛 `ApiError`。`src/api/types.ts` 将生成的 `components['schemas']` 导出为易用别名（`LoginRequest`/`LoginResult`/`User` 等）。dev 环境经 Vite proxy 到后端；新增接口时改后端 DTO/实体、跑 `pnpm typegen`，再在 `src/api/` 加客户端函数。
-
-## Superpowers-ZH 中文增强版
-
-本项目已安装 superpowers-zh 技能框架。核心规则：收到任务先检查是否有匹配 skill（哪怕 1% 可能性）、设计先于编码（brainstorming）、测试先于实现（TDD）、验证先于完成。技能清单与用法见用户级全局 AGENTS.md，项目侧只存放规格/计划产物（`docs/superpowers/`）。
 
 ## MCP 工具
 
