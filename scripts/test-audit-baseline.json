@@ -1,0 +1,30 @@
+{
+  "maxSpecsPerDir": {},
+  "fragments": {
+    "apps/backend/test/unit/auth/account.spec.ts": "单一判别函数（是否邮箱账号）的表驱动用例，独立成文件比并入 auth 主 spec 更好定位",
+    "apps/backend/test/unit/auth/auth.module.spec.ts": "只钉守卫执行顺序这一条框架层契约，无其它断言可归并",
+    "apps/backend/test/unit/config/redis-module-options.spec.ts": "REDIS_* 配置映射与缺省回退，两个用例即完整覆盖",
+    "apps/backend/test/unit/health/redis.health-indicator.spec.ts": "探活指标的健康/降级两个分支，语义上与 TypeORM 指标不同源",
+    "apps/backend/test/unit/health/typeorm.health-indicator.spec.ts": "探活指标的健康/降级两个分支，语义上与 Redis 指标不同源",
+    "apps/backend/test/unit/knowledge/content-extractor.spec.ts": "文件解析按扩展名分派的纯函数，每个分支一条用例已是上限",
+    "apps/backend/test/unit/knowledge/knowledge.controller.spec.ts": "只覆盖上传缺少文件字段这一条 controller 自有校验分支（非转发）",
+    "apps/backend/test/unit/knowledge/magic-bytes.spec.ts": "魔数嗅探的纯函数，魔数表本身即规格",
+    "apps/backend/test/unit/knowledge/rerank-reference.service.spec.ts": "单一引用解析方法，一个用例即完整",
+    "apps/frontend/test/unit/auth-context.test.ts": "Router context 的形状断言，纯类型驱动",
+    "apps/frontend/test/unit/auth/AuthProvider.test.tsx": "Provider 挂载/卸载的副作用两条，独立文件避免与页面渲染用例互相污染",
+    "apps/frontend/test/unit/auth/roles.test.ts": "角色到权限的纯映射表",
+    "apps/frontend/test/unit/components/ApiMessageBridge.test.tsx": "桥接组件的订阅/退订两条",
+    "apps/frontend/test/unit/components/lib/utils.test.ts": "cn/formatBytes 等 UI 工具函数的纯输入输出",
+    "apps/frontend/test/unit/queryClient.test.ts": "QueryClient 默认选项的快照式断言",
+    "apps/frontend/test/unit/routes/_auth.test.tsx": "路由壳：只断言落地路径与重定向目标",
+    "apps/frontend/test/unit/routes/_layout/index.test.tsx": "路由壳：只断言首页锚点文案",
+    "apps/frontend/test/unit/routes/_layout/integration.test.tsx": "路由壳：只断言集成页锚点",
+    "apps/frontend/test/unit/session.test.ts": "会话过期的纯状态转换",
+    "packages/file-nest/test/file.module.test.ts": "包内模块装配的最小冒烟（该包无更上层的集成测试可挂靠）",
+    "packages/file-nest/test/index.test.ts": "包导出面的冒烟：确认公共 API 未被误删",
+    "packages/react-view-state/test/clear-view-caches.test.tsx": "登出清理的单一路径",
+    "packages/redis/test/hash-tag.test.ts": "Redis key hashTag 的纯字符串变换",
+    "packages/redis/test/index.test.ts": "包导出面的冒烟：确认公共 API 未被误删",
+    "packages/redis/test/redis.exception.test.ts": "异常包装的错误码映射表"
+  }
+}

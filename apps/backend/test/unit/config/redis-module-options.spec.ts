@@ -1,7 +1,7 @@
 import { redisModuleOptions } from '@/app.module.js';
 import { ConfigService } from '@nestjs/config';
 
-describe('redisModuleOptions', () => {
+describe('redisModuleOptions（REDIS_* 配置映射）', () => {
   it('从 ConfigService 读取 REDIS_HOST/PORT', () => {
     const config = new ConfigService({
       REDIS_HOST: 'r.example.com',

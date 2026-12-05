@@ -1,3 +1,4 @@
+import { AppLogger } from '@/common/app-logger.service.js';
 import { serializeErrorForLog } from '@/common/error-format.js';
 import {
   genReqId,
@@ -5,11 +6,99 @@ import {
   pruneOldLogs,
   resolveLogDir,
 } from '@/common/logger-options.js';
+import { ShutdownService } from '@/common/shutdown.service.js';
 import { ConfigService } from '@nestjs/config';
+import { Test } from '@nestjs/testing';
+import { ClsService } from 'nestjs-cls';
+import type { Logger } from 'nestjs-pino';
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+
+/**
+ * 各日志级别用独立的 mock 承接，并一并返回：
+ * 断言时直接引用这些独立函数，避免 `expect(pino.log)` 这类方法引用触发
+ * @typescript-eslint/unbound-method。
+ */
+function makeLogger(userId: string | null, active = true) {
+  const cls = {
+    isActive: () => active,
+    get: vi.fn().mockReturnValue(userId),
+  } as unknown as ClsService;
+  const calls = {
+    log: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    debug: vi.fn(),
+    verbose: vi.fn(),
+  };
+  const pinoLogger = { ...calls } as unknown as Logger;
+  return { appLogger: new AppLogger(cls, pinoLogger), ...calls };
+}
+
+describe('AppLogger', () => {
+  it('log 补齐 CLS 中的 userId，并把 context 作为独立参数交给 pino', () => {
+    const { appLogger, log } = makeLogger('u1');
+    appLogger.log('kb create', 'KnowledgeService');
+    expect(log).toHaveBeenCalledWith('kb create user=u1', 'KnowledgeService');
+  });
+
+  it('CLS 未激活时退化为 user=-', () => {
+    const { appLogger, log } = makeLogger(null, false);
+    appLogger.log('hello');
+    expect(log).toHaveBeenCalledWith('hello user=-', undefined);
+  });
+
+  it('warn 走 pino warn 并带 userId', () => {
+    const { appLogger, warn } = makeLogger('u2');
+    appLogger.warn('login failed');
+    expect(warn).toHaveBeenCalledWith('login failed user=u2', undefined);
+  });
+
+  it('warnWith 把字段作为结构化字段交给 pino，并保留 message 与 userId', () => {
+    const { appLogger, warn } = makeLogger('u5');
+    appLogger.warnWith(
+      { phase: 'stream', err: { type: 'E' } },
+      'failed',
+      'Svc',
+    );
+    expect(warn).toHaveBeenCalledWith(
+      { phase: 'stream', err: { type: 'E' }, user: 'u5' },
+      'failed',
+      'Svc',
+    );
+  });
+
+  it('debugWith 同样携带结构化字段与 userId', () => {
+    const { appLogger, debug } = makeLogger('u6');
+    appLogger.debugWith({ reason: 'aborted' }, 'send aborted', 'Svc');
+    expect(debug).toHaveBeenCalledWith(
+      { reason: 'aborted', user: 'u6' },
+      'send aborted',
+      'Svc',
+    );
+  });
+
+  it('error 透传 trace 与 context', () => {
+    const { appLogger, error } = makeLogger('u3');
+    appLogger.error('boom', 'stack-trace', 'Svc');
+    expect(error).toHaveBeenCalledWith('boom user=u3', 'stack-trace', 'Svc');
+  });
+
+  it('error 无 trace 时不传多余的 undefined 参数', () => {
+    const { appLogger, error } = makeLogger('u3');
+    appLogger.error('boom', undefined, 'Svc');
+    expect(error).toHaveBeenCalledWith('boom user=u3', 'Svc');
+  });
+
+  it('debug / verbose 映射到 pino 同名方法', () => {
+    const { appLogger, debug, verbose } = makeLogger('u4');
+    appLogger.debug('d');
+    appLogger.verbose('v');
+    expect(debug).toHaveBeenCalledWith('d user=u4', undefined);
+    expect(verbose).toHaveBeenCalledWith('v user=u4', undefined);
+  });
+});
 
 /**
  * `ConfigService.get` 在内部配置取不到键时会**回退读 process.env**；若不隔离宿主环境，
@@ -186,5 +275,100 @@ describe('loggerModuleOptions', () => {
     expect(existsSync(join(dir, oldName))).toBe(false);
     expect(existsSync(join(dir, recentName))).toBe(true);
     expect(existsSync(join(dir, 'other.txt'))).toBe(true);
+  });
+});
+
+describe('ShutdownService', () => {
+  const loggerMock = { log: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const logger = loggerMock as unknown as AppLogger;
+
+  let service: ShutdownService;
+
+  const buildService = async (
+    env: Record<string, unknown> = {},
+  ): Promise<ShutdownService> => {
+    const module = await Test.createTestingModule({
+      providers: [
+        ShutdownService,
+        {
+          provide: ConfigService,
+          useValue: new ConfigService({ SHUTDOWN_GRACE_MS: 15000, ...env }),
+        },
+        { provide: AppLogger, useValue: logger },
+      ],
+    }).compile();
+    return module.get(ShutdownService);
+  };
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    service = await buildService();
+  });
+
+  it('初始状态未停机', () => {
+    expect(service.isShutdown()).toBe(false);
+  });
+
+  it('调用 startShutdown 后返回 true', () => {
+    service.startShutdown();
+    expect(service.isShutdown()).toBe(true);
+  });
+
+  it('beforeApplicationShutdown：置停机位并武装兜底强退，超宽限期后强制退出', () => {
+    vi.useFakeTimers();
+    try {
+      const exit = vi
+        .spyOn(process, 'exit')
+        .mockImplementation((() => undefined) as never);
+
+      service.beforeApplicationShutdown();
+
+      expect(service.isShutdown()).toBe(true);
+      expect(exit).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(15000);
+
+      expect(loggerMock.error).toHaveBeenCalled();
+      expect(exit).toHaveBeenCalledWith(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('onApplicationShutdown：撤销兜底定时器，成功停机不再被强退', () => {
+    vi.useFakeTimers();
+    try {
+      const exit = vi
+        .spyOn(process, 'exit')
+        .mockImplementation((() => undefined) as never);
+
+      service.beforeApplicationShutdown();
+      // 停机生命周期走完（服务器已 dispose）
+      service.onApplicationShutdown();
+
+      expect(service.isShutdown()).toBe(true);
+      vi.advanceTimersByTime(60000);
+      expect(exit).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('宽限期取自 SHUTDOWN_GRACE_MS', async () => {
+    vi.useFakeTimers();
+    try {
+      const exit = vi
+        .spyOn(process, 'exit')
+        .mockImplementation((() => undefined) as never);
+      service = await buildService({ SHUTDOWN_GRACE_MS: 2000 });
+
+      service.beforeApplicationShutdown();
+      vi.advanceTimersByTime(1999);
+      expect(exit).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(exit).toHaveBeenCalledWith(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

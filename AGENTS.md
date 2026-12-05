@@ -12,7 +12,7 @@ pnpm + Turborepo monorepo（`pnpm-workspace.yaml` 声明 `apps/*` 和 `packages/
 - `packages/shared` — `@lucy/shared` 共享类型与常量，tsup 构建为纯 ESM（`dist/index.js` + `dist/index.d.ts`）
 - `packages/redis` — `@coool/redis-nest` 自研 NestJS Redis 集成模块（ioredis：连接管理/序列化/DI/多数据源/统一异常/`RedisService.raw` 逃生舱），后端 `RedisModule` 消费它；`packages/redis/README.md` + VitePress 文档见 `packages/redis/docs/`
 - `packages/file-nest` — `@coool/file-nest` 文件存储集成模块（`StorageDriver` 抽象 + `LocalStorageDriver`，`FileService` 只处理字节并返回 `StoredFile`，不落库任何元数据；`FileModule.forRoot/forRootAsync` 全局注册），后端 `FileModule` 消费它；tsup 构建双格式（esm + cjs），VitePress 文档见 `packages/file-nest/docs/`
-- 仓库级目录：`scripts/`（dev 编排、clean、测试巡检、`pr:gate`）、`docs/case`、`docs/testing-strategy.md`（测试分层与覆盖率口径，加代码前先读）、`.github/{workflows,actions,skill-review}`（CI 与评审技能）、`designs/`（视觉稿）
+- 仓库级目录：`scripts/`（dev 编排、clean、测试巡检、`pr:gate`）、`.github/{workflows,actions,skill-review}`（CI 与评审技能）、`designs/`（视觉稿）；测试组织与覆盖率口径见下文「测试组织约定」
 - `packages/react-view-state` — `@coool/react-view-state` React 视图状态库：`PageStateCache`/`usePageState`（页面级 UI 状态缓存）+ `useScrollMemory`（滚动位置记忆，dom/delegate 两种恢复方式）+ `clearViewCaches`（登出统一清理）；tsup 构建双格式（esm + cjs），前端以 workspace 依赖消费（类型读 `src`，运行时走 `dist`，测试/构建前需先 build）；`packages/react-view-state/README.md` + VitePress 文档见 `packages/react-view-state/docs/`
 
 ## 常用命令（根目录）
@@ -163,6 +163,40 @@ gh api repos/<owner>/<repo>/commits/<head>/status                  # skill-revie
 - 合并后确认 master 的 `Build` 变绿（head SHA = 合并 commit）；随后**删除该分支**：远端 `git push origin --delete <branch>`、本地 `git branch -d <branch>`（被 worktree 占用时先 `git worktree remove`）。每个已合并分支都删，不留历史分支
 - 转跟进的小项：开一个收口 PR，正文逐条注明来源 PR；需要独立迁移/设计决策的另开 issue
 - Sonar 里处置过的误报/接受项要写明理由（`change_sonar_issue_status`）
+
+## 测试组织约定（加测试前先读）
+
+测试规模必须随**行为**增长，不能随源码文件数线性膨胀。判断标准只有一条：**新增测试时问「这条行为会独立地破坏吗」，而不是「这个源文件有没有 spec」。**
+
+### 命名与文件边界
+
+spec 文件按**职责域**命名，不按源文件命名。允许新建或拆分 spec 只有三种理由：
+
+1. 单文件超过约 **450 行**（超出后阅读与定位成本压过组织收益）；
+2. 需要**不同的运行环境或 setup**（如 node vs jsdom、真 undici vs mock）；
+3. 需要**文件级 `vi.mock` 且与同域其它模块互斥**——`vi.mock` 是 hoisted 的，同一文件只能有一套；mock 冲突是唯一必须拆文件的硬理由。
+
+反之，下列情况**不要**新建文件，直接并入同域 spec 的对应 `describe`：
+
+- 被测对象是一个小 DTO、纯函数、常量表或单方法工具（< 40 行、< 3 个 `it`）；
+- 只是把某个源文件的 spec 拆成更小的同名文件。
+
+同域合并不用建目录树镜像 `src/`：`test/unit/common/` 不再有 `interceptors/`、`filters/`、`pipes/` 子目录，统一是 `pagination.spec.ts`、`http-envelope.spec.ts` 这类按职责命名的文件。
+
+### 禁止清单
+
+- **不测框架**：Nest 的模块装配、装饰器元数据、`Test.createTestingModule` 能否编译。唯一的例外是**顺序型契约**（如拦截器链顺序、守卫执行顺序）——顺序错了 e2e 也说不出原因，这类可以保留并只钉顺序本身。
+- **不测纯转发**：controller 把参数原样交给 service、hook 把参数原样交给 API 的 `toHaveBeenCalledWith` 断言。这类行为由 e2e 覆盖。
+- **不重复覆盖基类契约**：`PageQueryDto` / `CursorQueryDto` 的边界只在基类所在 spec 钉住，子类 spec 只覆盖自己新增的字段。
+- **不提交 `.only` / `.skip`**：Vitest 配置已设 `allowOnly: false`，巡检脚本也会拦截。
+
+### 门禁
+
+`pnpm test:audit`（`scripts/audit-tests.mjs`）检查六类问题：零断言、纯委托 controller 断言、`.only`、`.skip`/`.todo`、**新增碎片 spec**（< 40 行或 < 3 个 `it`，e2e 除外）、**目录 spec 数量超预算**（默认 14）。
+
+碎片与超预算是棘轮式守卫：存量豁免写在 `scripts/test-audit-baseline.json`，**每条都要有理由**；新增违规直接判失败。存量清零后删掉对应基线条目——留着会报「基线过期」。重建基线用 `node scripts/audit-tests.mjs --write-baseline`（只在明确接受当前全部存量时使用）。
+
+覆盖率与测试文件数无关（按 `src` 行统计），所以合并 spec 不存在覆盖率风险；但合并时**断言必须逐条搬移，不能顺手删减**——分区阈值（如 `src/common/**` 92% lines）就是为挡住这种退化而设的。
 
 ## 架构
 

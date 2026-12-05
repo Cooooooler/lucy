@@ -1,4 +1,9 @@
+import { resolveCorsOrigin } from '@/common/cors.js';
+import { normalizeEmail } from '@/common/email.js';
 import { envValidationSchema } from '@/common/env-validation.schema.js';
+import { escapeLikePattern } from '@/common/like-pattern.js';
+import { RequestContextMiddleware } from '@/common/request-context.middleware.js';
+import { ClsService } from 'nestjs-cls';
 
 /** 最小合法 env：JWT_SECRET 与 MODEL_PROVIDER_SECRET_KEY 必填 */
 const BASE = {
@@ -188,5 +193,90 @@ describe('envValidationSchema', () => {
     expect(validate({ AI_TITLE_PROMPT: '标题：' }).error).toBeUndefined();
     // 系统提示允许留空（= 不注入系统提示）
     expect(validate({ AI_SYSTEM_PROMPT: '' }).error).toBeUndefined();
+  });
+});
+
+describe('resolveCorsOrigin', () => {
+  it('未配置时返回 false（仅同源，不开放 CORS）', () => {
+    expect(resolveCorsOrigin(undefined)).toBe(false);
+    expect(resolveCorsOrigin('')).toBe(false);
+  });
+
+  it('单个 origin 返回白名单数组', () => {
+    expect(resolveCorsOrigin('https://app.example.com')).toEqual([
+      'https://app.example.com',
+    ]);
+  });
+
+  it('逗号分隔多个 origin 并去空格', () => {
+    expect(resolveCorsOrigin('https://a.com, https://b.com')).toEqual([
+      'https://a.com',
+      'https://b.com',
+    ]);
+  });
+});
+
+describe('normalizeEmail', () => {
+  it.each([
+    ['大小写', 'Alice@Example.COM', 'alice@example.com'],
+    ['首尾空格', ' alice@example.com ', 'alice@example.com'],
+    // 迁移/CHECK 的字符集必须覆盖 JS trim 的 Unicode 空白，否则库中会留下登录不到的账号
+    ['NBSP', '\u00A0alice@example.com\u00A0', 'alice@example.com'],
+    ['全角空格', '\u3000alice@example.com\u3000', 'alice@example.com'],
+  ])('%s 被归一为小写且去首尾空白', (_label, input, expected) => {
+    expect(normalizeEmail(input)).toBe(expected);
+  });
+
+  it('不删除内部空白（只 trim 首尾）', () => {
+    expect(normalizeEmail(' alice @ example.com ')).toBe('alice @ example.com');
+  });
+});
+
+describe('escapeLikePattern', () => {
+  it('普通关键字原样返回', () => {
+    expect(escapeLikePattern('gpt-4o')).toBe('gpt-4o');
+  });
+
+  it('转义 % 与 _ 两个通配符', () => {
+    expect(escapeLikePattern('50%_off')).toBe('50\\%\\_off');
+  });
+
+  it('反斜杠自身最先转义，避免 \\% 被当成字面量 %', () => {
+    expect(escapeLikePattern('a\\b')).toBe('a\\\\b');
+    expect(escapeLikePattern('\\%')).toBe('\\\\\\%');
+  });
+
+  it('拼进 %…% 后不含未转义通配符（除两侧的 %）', () => {
+    const pattern = `%${escapeLikePattern('100%')}%`;
+    expect(pattern).toBe('%100\\%%');
+    // 去掉首尾的字面量 % 后，中间不应再有裸 %
+    expect(pattern.slice(1, -1)).not.toMatch(/[^\\]%/);
+  });
+});
+
+describe('RequestContextMiddleware', () => {
+  it('CLS 激活且无 userId 时初始化为 null', () => {
+    const set = vi.fn();
+    const cls = {
+      isActive: () => true,
+      has: () => false,
+      set,
+    } as unknown as ClsService;
+    const next = vi.fn();
+    new RequestContextMiddleware(cls).use({} as never, {} as never, next);
+    expect(set).toHaveBeenCalledWith('userId', null);
+    expect(next).toHaveBeenCalled();
+  });
+
+  it('CLS 未激活时直接放行', () => {
+    const set = vi.fn();
+    const cls = {
+      isActive: () => false,
+      set,
+    } as unknown as ClsService;
+    const next = vi.fn();
+    new RequestContextMiddleware(cls).use({} as never, {} as never, next);
+    expect(set).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalled();
   });
 });

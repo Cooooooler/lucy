@@ -1,10 +1,52 @@
 import { createValidationPipe } from '@/common/validation-pipe.js';
 import { CreateKnowledgeBaseDto } from '@/knowledge/dto/create-knowledge-base.dto.js';
+import { DocumentListQueryDto } from '@/knowledge/dto/document-list-query.dto.js';
 import { KnowledgeBaseContentDto } from '@/knowledge/dto/knowledge-base-content.dto.js';
+import { KnowledgeListQueryDto } from '@/knowledge/dto/knowledge-list-query.dto.js';
 import { UpdateKnowledgeBaseDto } from '@/knowledge/dto/update-knowledge-base.dto.js';
-import { getMetadataStorage } from 'class-validator';
+import { plainToInstance } from 'class-transformer';
+import { getMetadataStorage, validate } from 'class-validator';
 import 'reflect-metadata';
 import { describe, expect, it } from 'vitest';
+
+describe('DocumentListQueryDto', () => {
+  it('空 body 合法（page/pageSize/keyword 均可选）', async () => {
+    expect(
+      await validate(plainToInstance(DocumentListQueryDto, {})),
+    ).toHaveLength(0);
+  });
+
+  // page/pageSize 的契约由基类 PageQueryDto 的 spec 钉住，这里只覆盖本 DTO 自己的字段
+
+  it('keyword 超过 100 字符校验失败（ILIKE 谓词走不了索引，超长输入是扫描放大器）', async () => {
+    const dto = plainToInstance(DocumentListQueryDto, {
+      keyword: 'a'.repeat(101),
+    });
+    expect(await validate(dto)).not.toHaveLength(0);
+    // 边界值本身合法
+    expect(
+      await validate(
+        plainToInstance(DocumentListQueryDto, { keyword: 'a'.repeat(100) }),
+      ),
+    ).toHaveLength(0);
+  });
+
+  it('keyword 首尾空白被去掉', async () => {
+    const dto = plainToInstance(DocumentListQueryDto, { keyword: '  正文  ' });
+    expect(dto.keyword).toBe('正文');
+    expect(await validate(dto)).toHaveLength(0);
+  });
+
+  it('page/pageSize 经 @Type(() => Number) 从查询串转成数字', async () => {
+    const dto = plainToInstance(DocumentListQueryDto, {
+      page: '3',
+      pageSize: '50',
+    });
+    expect(dto.page).toBe(3);
+    expect(dto.pageSize).toBe(50);
+    await expect(validate(dto)).resolves.toHaveLength(0);
+  });
+});
 
 /**
  * 经真实全局管道（`createValidationPipe` 与 `CommonModule` 的 `APP_PIPE` 同一份配置）
@@ -211,5 +253,40 @@ describe('知识库 DTO 经全局 ValidationPipe', () => {
     ]) {
       await expect(update(patch)).rejects.toThrow();
     }
+  });
+});
+
+describe('KnowledgeListQueryDto', () => {
+  it('空 body 合法（cursor/limit/visibility/name 均可选）', async () => {
+    expect(
+      await validate(plainToInstance(KnowledgeListQueryDto, {})),
+    ).toHaveLength(0);
+  });
+
+  // cursor / limit 的契约（含游标字符集与条数上下限）由基类 CursorQueryDto 的 spec 钉住，
+  // 这里只覆盖本 DTO 自己的字段，避免同一份断言在四处重复维护
+
+  it('name 超过 100 字符校验失败（ILIKE 谓词走不了索引，超长输入是扫描放大器）', async () => {
+    const dto = plainToInstance(KnowledgeListQueryDto, {
+      name: 'a'.repeat(101),
+    });
+    expect(await validate(dto)).not.toHaveLength(0);
+    // 边界值本身合法
+    expect(
+      await validate(
+        plainToInstance(KnowledgeListQueryDto, { name: 'a'.repeat(100) }),
+      ),
+    ).toHaveLength(0);
+  });
+
+  it('name 首尾空白被去掉', async () => {
+    const dto = plainToInstance(KnowledgeListQueryDto, { name: '  产品  ' });
+    expect(dto.name).toBe('产品');
+    expect(await validate(dto)).toHaveLength(0);
+  });
+
+  it('visibility 非法值校验失败', async () => {
+    const dto = plainToInstance(KnowledgeListQueryDto, { visibility: 'team' });
+    expect(await validate(dto)).not.toHaveLength(0);
   });
 });
