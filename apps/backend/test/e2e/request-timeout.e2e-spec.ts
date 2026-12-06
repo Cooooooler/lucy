@@ -60,13 +60,22 @@ async function readUntilTimedOut(
   server: Server,
   accessToken: string,
 ): Promise<{ status: number; body: unknown }> {
+  const seen: number[] = [];
   let last = { status: 0, body: null as unknown };
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     const res = await request(server)
       .get('/v1/ai/conversations?limit=20')
       .set('Authorization', `Bearer ${accessToken}`);
     last = { status: res.status, body: res.body as unknown };
+    seen.push(res.status);
     if (res.status === 408) break;
+  }
+  if (last.status !== 408) {
+    // 把「尝试了几次、每次都拿到什么」带进失败信息，便于区分
+    // 「拦截器失效（全 200）」与「竞速恰好没触发（次数不够）」
+    throw new Error(
+      `${MAX_ATTEMPTS} 次读请求都没拿到 408：statuses=${JSON.stringify(seen)} last=${JSON.stringify(last.body)}`,
+    );
   }
   return last;
 }

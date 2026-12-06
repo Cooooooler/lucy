@@ -1,4 +1,5 @@
 import { Conversation } from '@/ai/entities/conversation.entity.js';
+import { Message } from '@/ai/entities/message.entity.js';
 import { ModelProvider } from '@/model-provider/entities/model-provider.entity.js';
 import { ModelClientFactory } from '@/model-provider/model-client.factory.js';
 import { User } from '@/users/user.entity.js';
@@ -16,7 +17,7 @@ import {
 } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import request from 'supertest';
-import { DataSource } from 'typeorm';
+import { DataSource, In } from 'typeorm';
 
 /**
  * 流式对话（`POST /v1/ai/conversations/:id/messages`）的真实 HTTP 端到端用例。
@@ -218,9 +219,8 @@ async function messageRows(conversationId: string): Promise<MessageRow[]> {
   );
 }
 
-/** 失败行的落库是 fire-and-forget（见 ChatStreamService.saveFailure），只能轮询等它出现 */
 /**
- * 等 fire-and-forget 的失败行落库。
+ * 等 fire-and-forget 的失败行落库（见 `ChatStreamService.saveFailure`）。
  *
  * `ChatStreamService.saveFailure` 刻意不 await（不能因为落库拖住/中断响应），所以这里
  * 只能观测「最终落库」这个结果。上界 2s：单条 INSERT 通常几十毫秒内完成，超时即说明
@@ -305,6 +305,16 @@ describe('AI streaming chat (e2e)', () => {
   afterAll(async () => {
     // 经仓储删除（与 request-limits.e2e-spec.ts 一致）：外键与级联由实体声明决定，
     // 新增关联表时不会漏删，也不用在这里维护表名与级联顺序。会话删除会带走 ai_messages。
+    // 显式删消息，不依赖实体上的级联声明（直删绕过了应用层，onDelete 若是 SET NULL
+    // 会留下孤儿行而不报错）
+    const conversations = await dataSource
+      .getRepository(Conversation)
+      .find({ where: { userId }, select: { id: true } });
+    if (conversations.length > 0) {
+      await dataSource
+        .getRepository(Message)
+        .delete({ conversationId: In(conversations.map((c) => c.id)) });
+    }
     await dataSource.getRepository(Conversation).delete({ userId });
     await dataSource.getRepository(ModelProvider).delete({ ownerId: userId });
     await dataSource.getRepository(User).delete({ id: userId });

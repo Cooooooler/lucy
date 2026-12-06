@@ -42,8 +42,13 @@ describe('Request size & rate limits (e2e)', () => {
     sql: string,
     params: unknown[] = [userId],
   ): Promise<number> => {
-    const rows = await dataSource.query<{ count: number }[]>(sql, params);
-    return rows[0].count;
+    const rows = await dataSource.query<{ count: number | string }[]>(
+      sql,
+      params,
+    );
+    // 显式 Number()：node-pg 把 int8 解析成字符串，换列类型或 ::bigint 时
+    // `'0' !== 0` 会让断言静默失真
+    return Number(rows[0].count);
   };
 
   beforeAll(async () => {
@@ -67,14 +72,20 @@ describe('Request size & rate limits (e2e)', () => {
   afterAll(async () => {
     // 经仓储删除（而不是裸表名 + 手写级联顺序）：外键与级联由实体声明决定，
     // 将来新增关联表时这里不会漏删，也不会因为顺序写错而报 FK 冲突
-    await dataSource
-      .getRepository(KnowledgeDocument)
-      .delete({ knowledgeBaseId: kbId });
-    await dataSource
-      .getRepository(BackendFileEntity)
-      .delete({ ownerId: userId });
-    await dataSource.getRepository(KnowledgeBase).delete({ id: kbId });
-    await dataSource.getRepository(User).delete({ id: userId });
+    // beforeAll 可能在 registerAndLogin 之后、建库之前就失败：那时 kbId 仍是 undefined，
+    // 直接 delete({ id: undefined }) 会抛错并把真正的失败盖掉，所以逐段判断
+    if (kbId) {
+      await dataSource
+        .getRepository(KnowledgeDocument)
+        .delete({ knowledgeBaseId: kbId });
+      await dataSource.getRepository(KnowledgeBase).delete({ id: kbId });
+    }
+    if (userId) {
+      await dataSource
+        .getRepository(BackendFileEntity)
+        .delete({ ownerId: userId });
+      await dataSource.getRepository(User).delete({ id: userId });
+    }
     await app.close();
   });
 
