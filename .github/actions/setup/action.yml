@@ -1,45 +1,53 @@
 name: Setup workspace
-description: 安装 pnpm / Node 与 workspace 依赖，并按需构建内部包（shared / redis / file-nest / react-view-state）
+description: 安装 pnpm / Node / 依赖并恢复 turbo 本地缓存
 
-# 所有 job 的公共前奏。抽成 composite action 的理由：
-# - 这 4 步（pnpm、node、install、内部包 build）逐字重复在每个 job 里，改一次要改六处；
-# - pnpm store 缓存与 Node 版本只需声明一次。
-#
-# 版本单源：`version` 不传 → pnpm/action-setup 读 package.json 的 packageManager；
-# Node 版本由 .nvmrc 提供 → 与 engines.node 一起维护，不再在 6 个 job 里各写一遍。
+# 所有 job 的唯一前奏。两条设计决定：
+# 1) 用 actions/cache 恢复 .turbo/cache —— 没有远程缓存时，这是跨 job / 跨重跑复用任务产物的唯一途径；
+# 2) 默认**不**预构建内部包。走 turbo 的 job 由 ^build 依赖自行构建；此前默认预构建让 6 个 job
+#    各自重建 shared/redis/file-nest/react-view-state 四个包（每轮 24 次 tsup），全是重复劳动。
+#    只有「不经 turbo、直接起真实进程」的 e2e job 需要打开 need_internal_builds。
 
 inputs:
-  build-internal-packages:
-    description: 是否构建 shared / redis / file-nest / react-view-state（要跑 test / typecheck 的 job 需要；纯构建 job 由 turbo 代劳）
+  need_internal_builds:
+    description: 预构建 shared / redis / file-nest / react-view-state（仅 e2e 这类直接起真进程的 job 需要）
     required: false
-    default: 'true'
+    default: 'false'
+  cache_suffix:
+    description: 缓存键后缀；matrix 各腿必须传不同值，否则共享同一个键互相覆盖
+    required: false
+    default: 'default'
 
 runs:
   using: composite
   steps:
     - name: Setup pnpm
-      uses: pnpm/action-setup@v6
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
       with:
-        # 按 pnpm-lock.yaml 的哈希缓存 store：依赖没变就省掉全部下载
+        # 按 pnpm-lock.yaml 的哈希缓存 store
         cache: true
 
     - name: Setup Node.js
-      uses: actions/setup-node@v7
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
       with:
         node-version-file: .nvmrc
+
+    - name: Restore turbo cache
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: .turbo/cache
+        # 键里带 job 与 suffix：不同 job / matrix 腿的任务图不同，混用一个键只会互相覆盖
+        key: turbo-${{ runner.os }}-${{ github.workflow }}-${{ github.job }}-${{ inputs.cache_suffix }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+        restore-keys: |
+          turbo-${{ runner.os }}-${{ github.workflow }}-${{ github.job }}-${{ inputs.cache_suffix }}-${{ hashFiles('pnpm-lock.yaml') }}-
+          turbo-${{ runner.os }}-${{ github.workflow }}-${{ github.job }}-${{ inputs.cache_suffix }}-
 
     - name: Install dependencies
       # --frozen-lockfile：lockfile 与 package.json 不一致时直接失败，不在 CI 里静默改写
       shell: bash
       run: pnpm install --frozen-lockfile
 
-    # 消费方「运行/构建」走 exports.import → dist，所以 test / typecheck 前必须先构建
-    # （typecheck 本身读 src 不受影响，但 vitest 加载的是 dist）。
     - name: Build internal packages
-      if: inputs.build-internal-packages == 'true'
+      if: inputs.need_internal_builds == 'true'
       shell: bash
-      run: |
-        pnpm --filter @lucy/shared build
-        pnpm --filter @coool/redis-nest build
-        pnpm --filter @coool/file-nest build
-        pnpm --filter @coool/react-view-state build
+      # 消费方「运行/构建」走 exports.import → dist，直接起进程的 e2e 必须先有 dist
+      run: pnpm --filter @lucy/shared --filter @coool/redis-nest --filter @coool/file-nest --filter @coool/react-view-state build

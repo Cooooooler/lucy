@@ -1,0 +1,19 @@
+version: 2
+
+# 只开 github-actions 一个生态，理由：
+# - 本仓所有 action 已固定到 commit SHA，靠 dependabot 才能持续把 SHA 往前推；
+#   没有它，「钉 SHA」会退化成「永不过期也永不更新」，比不钉更危险。
+# - 依赖更新没开：本仓依赖几乎全走 pnpm catalog（package.json 里写 "catalog:"），
+#   dependabot 的 npm 生态读不懂 catalog:，会产出改不动 lockfile 的 PR。
+#   要自动化依赖更新请用 renovate（它支持 pnpm catalog），或本地 pnpm update --latest。
+updates:
+  - package-ecosystem: github-actions
+    directory: '/'
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      actions:
+        patterns: ['*']
+    commit-message:
+      prefix: ci

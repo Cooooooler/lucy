@@ -34,6 +34,7 @@ pnpm + Turborepo monorepo（`pnpm-workspace.yaml` 声明 `apps/*` 和 `packages/
 | `pnpm typecheck` | Turbo 跑 typecheck（依赖 `^build`，先构建依赖包） |
 | `pnpm typegen` | 从后端 Swagger spec 重新生成共享契约类型（先 `gen:openapi` 出 spec，再 openapi-typescript） |
 | `pnpm format` | 根目录 prettier 全量格式化 |
+| `pnpm format:check` | 只校验不改写（CI 与 pre-push 的门禁；本地写代码用上面的 `format`） |
 | `pnpm clean` | `scripts/clean.mjs` 清理各工作区 `dist/out/release/.umi/.umi-production/.mfsu/.swc/coverage/node_modules` 及 `.tsbuildinfo` |
 | `pnpm commit` | commitizen 交互式提交（遵循 Conventional Commits） |
 
@@ -62,7 +63,7 @@ pnpm --filter @lucy/backend db:migrate / db:revert / db:show  # 数据库迁移
 
 ## 关键约定与注意事项
 
-- **提交规范**：Conventional Commits。husky `pre-commit` 先跑 `pnpm typegen` 重新生成共享契约类型，再 `git add packages/shared/src/generated/openapi.ts`，随后 `lint-staged` + `pnpm typecheck` + `pnpm test`；`commit-msg` 跑 commitlint（header ≤120、subject ≤100、type 小写）。推送前的 `pre-push` 会跑 `pnpm typecheck && pnpm test:cov && node scripts/audit-tests.mjs --fail`，本地门禁与 CI 对齐（需要 Redis/Postgres，见 `docker compose up -d`）。
+- **提交规范**：Conventional Commits。husky `pre-commit` 先跑 `pnpm typegen` 重新生成共享契约类型，再 `git add packages/shared/src/generated/openapi.ts`，随后 `lint-staged` + `pnpm typecheck` + `pnpm test`；`commit-msg` 跑 commitlint（header ≤120、subject ≤100、type 小写）。推送前的 `pre-push` 会跑 `pnpm format:check && pnpm typecheck && pnpm test:cov && node scripts/audit-tests.mjs --fail`（与 CI 同一套门禁，格式也在其中），本地门禁与 CI 对齐（需要 Redis/Postgres，见 `docker compose up -d`）。
 - **Node 版本**：以 `.nvmrc`（22.19.0）与根 `engines`（`^22.19.0 || ^24.0.0 || >=26.0.0`）为准；`Unsupported engine` 只是告警，本地建议切到 `.nvmrc` 的版本；nvm-windows 切版本后全局 `pnpm` 会失效（两者原理见全局「Node / pnpm / TypeScript」）。
 - **ESM**：所有工作区包 `"type": "module"`（根 `package.json` 未声明，`commitlint.config.js` 是 CJS）。后端 tsconfig 用 `module/moduleResolution: nodenext`，相对导入必须带 `.js` 后缀，`__dirname`/`__filename` 不存在，用 `import.meta.url` 派生（如 `src/db/data-source.ts`）。
 - **不要改动生成文件**：`dist/`、`.turbo/`、前端 `src/routeTree.gen.ts`（TanStack Router 插件生成，已提交但勿手改）、`.tanstack/`、`packages/shared/src/generated/openapi.ts`（openapi-typescript 从后端 Swagger 生成，已提交但勿手改；改后端 DTO/实体后跑 `pnpm typegen` 重新生成）。
@@ -119,14 +120,14 @@ pnpm --filter @lucy/backend db:migrate / db:revert / db:show  # 数据库迁移
 
 | 反馈 | 位置 | 判读 |
 | --- | --- | --- |
-| CI（Build：lint+typecheck+测试巡检、`build` 打包、backend/frontend/redis/shared/file-nest/react-view-state/desktop 的 test+coverage、backend e2e、frontend e2e、frontend stack e2e、契约漂移、SonarCloud） | Actions `Build` | 全部 job 绿 |
+| CI（workflow `CI`：`lint`（eslint + prettier `--check`）、`typecheck`（含测试巡检）、`workflows-lint`（actionlint）、`build`、`test` 矩阵（backend/frontend/shared/file-nest/react-view-state/desktop，全部经 `turbo run test:cov`）、`redis-tests`、`backend-e2e`、`frontend-e2e`、`frontend-stack-e2e`、`contract-drift`、`pack-check`（发布产物校验）、`sonarqube`） | Actions `CI` | 全部 job 绿（唯一必需检查是末尾的 `ci-success` 聚合 job） |
 | Sonar 质量门禁 | SonarCloud 检查 / `get_project_quality_gate_status` | 本仓门禁共 **6 条**：`new_reliability_rating ≤ 1`、`new_security_rating ≤ 1`、`new_maintainability_rating ≤ 1`、`new_coverage ≥ 80`、`new_duplicated_lines_density ≤ 3`、`new_security_hotspots_reviewed = 100%`。重复率的检测范围见 `sonar-project.properties` 的 `sonar.cpd.exclusions`——测试文件与后端 DTO 不参与重复率，但它们仍参与代码规范/漏洞扫描 |
 | 技能评审 | PR **会话评论**（不是行内 review thread） | **仅手动触发**（PR 里评论 `/skill-review`）后才有，未触发时该行恒为空；`gh api repos/<owner>/<repo>/issues/<n>/comments --jq '.[-1].body'` 读**最新一条**，并核对其「评审 commit」是否等于当前 head |
 
 要点：
 
 - 评审评论**每次运行都新发一条、且不会自动关闭**，旧评论里的问题可能早已修好——以最新一条 + head 为准
-- 新增了**没有覆盖率上报**的包内源文件会让门禁红：四个 `packages/*` 在 Build 里各有 `test:cov` job，lcov 也都接进了 `sonar.javascript.lcov.reportPaths`；新开一个包必须同时补这两处，否则包内代码在 Sonar 上是 0% 覆盖。`apps/desktop` 是**例外**：它有 `desktop-tests` 的 `test:cov`（自建 80% 门槛），但整块在 `sonar.coverage.exclusions` 里、lcov 不上报，不进 Sonar 覆盖率
+- 新增包要让门禁覆盖到它：在 `ci.yml` 的 `test` 矩阵 `include` 里加一行（`pkg`/`label`/`dir`/`artifact`/`path`/`sonar`/`comment`），`sonar: true` 的腿会把 lcov 传成 artifact，再由 `sonarqube` 下载；同时把该包的 lcov 路径补进 `sonar.javascript.lcov.reportPaths`，否则包内代码在 Sonar 上是 0% 覆盖。`apps/desktop` 是**例外**：它有 `test:cov` 的 80% 门槛，但整块在 `sonar.coverage.exclusions` 里、lcov 不上报，所以矩阵里 `sonar: false`（不上传无人消费的 artifact）。
 - 用 `mergeable_state` 决定能否直接合：`clean` 可直接合；`dirty` 表示与 master 冲突，**在本地**合 master、解冲突、跑测试后再推；`unstable` 是检查未完成或失败
 
 ### 4. 处置评审（一轮改完，不要边审边改）
@@ -141,7 +142,7 @@ pnpm --filter @lucy/backend db:migrate / db:revert / db:show  # 数据库迁移
 
 **评审前置（合并硬门槛，适用于所有 PR）**：
 
-- **GitHub 侧硬约束**：`pr-skill-review` 会在 head SHA 上写 `skill-review` commit status；master 的 ruleset `lucy` 把它设为 required check。没有该状态、状态为 `failure`，或状态写在上一个 SHA 上，都无法合并。push 新提交会产生新 SHA、没有状态，必须重新触发评审。
+- **GitHub 侧硬约束**：`pr-skill-review` 会在 head SHA 上写 `skill-review` commit status；master 的 ruleset `lucy` 把它设为 required check。没有该状态、状态为 `failure`，或状态写在上一个 SHA 上，都无法合并。同一 ruleset 里的第二条必需检查是 `CI success`——`ci.yml` 末尾的聚合 job，汇总 CI 的全部 job（含 `pack-check`）；以后新增或改名 job 只需调整它的 `needs`，不必再动规则集。push 新提交会产生新 SHA、没有状态，必须重新触发评审。
 - 改动涉及 `apps/frontend/**` 或 `apps/backend/**`：合并前必须有一轮针对**当前 head** 的 `/skill-review`。核对最新一条 `<!-- pr-skill-review -->` 评论里的「评审 commit」等于 `gh pr view <n> --json headRefOid`；**没有评审 ≠ 没有阻塞项**，未触发就不得合并。
 - 评审发现问题的一轮：改完并 push 后重新触发 `/skill-review`，以最新一轮为准；旧评论里已修好的问题不算阻塞项。
 - **禁止合并后补跑**：`pr-skill-review` 用 `origin/<base>` 做 diff 基准，合并后 base 已包含改动，补跑只会得到 0 字节补丁并被跳过。评审只能在合并前做。
@@ -164,9 +165,9 @@ gh api repos/<owner>/<repo>/commits/<head>/status                  # skill-revie
 ```
 
 - 用 merge commit（与本仓历史一致）并**锁定 head SHA**：`merge_pull_request{merge_method:'merge', expectedHeadSha:<head>}`，避免合并窗口内被推新提交
-- 合并条件：CI 全绿 + 门禁 OK + **满足上面的「评审前置」**。master 的 ruleset `lucy` 已启用，`skill-review` 是 required check；管理员只在紧急情况下 bypass，**不要用它跳过正常评审**
+- 合并条件：CI 全绿 + 门禁 OK + **满足上面的「评审前置」**。master 的 ruleset `lucy` 已启用，`skill-review` 与 `CI success` 是 required check；管理员只在紧急情况下 bypass，**不要用它跳过正常评审**
 - 栈式 PR：先合底层，再把上层 PR 的 `base` **手动 retarget 到 master**（GitHub 不会自动改），随后把新 master 合进上层分支（生成物常需重跑 `pnpm typegen`）
-- 合并后确认 master 的 `Build` 变绿（head SHA = 合并 commit）；随后**删除该分支**：远端 `git push origin --delete <branch>`、本地 `git branch -d <branch>`（被 worktree 占用时先 `git worktree remove`）。每个已合并分支都删，不留历史分支
+- 合并后确认 master 的 `CI` 变绿（head SHA = 合并 commit）；随后**删除该分支**：远端 `git push origin --delete <branch>`、本地 `git branch -d <branch>`（被 worktree 占用时先 `git worktree remove`）。每个已合并分支都删，不留历史分支
 - 转跟进的小项：开一个收口 PR，正文逐条注明来源 PR；需要独立迁移/设计决策的另开 issue
 - Sonar 里处置过的误报/接受项要写明理由（`change_sonar_issue_status`）
 

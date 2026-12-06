@@ -1,0 +1,435 @@
+name: CI
+
+# 三类触发：
+# - push / pull_request：常规门禁
+# - merge_group：merge queue 里只认这个事件。缺了它，开队列后 required check 永远等不到上报，
+#   合并会一直卡在 "Expected"。
+on:
+  push:
+    branches: [master]
+  pull_request:
+    types: [opened, synchronize, reopened]
+  merge_group:
+
+# 同一个 ref 只保留一个 run。merge_queue 的 ref 是 gh-readonly-queue/...，不会与分支 ref 相撞，
+# 但队列里的 run 正在为合并做最终验证，绝不能取消。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'merge_group' }}
+
+# 最小权限：默认只读。发布评论 / 注解的 job 在 job 级单独提权。
+permissions:
+  contents: read
+
+env:
+  TURBO_TELEMETRY_DISABLED: '1'
+
+# 关于远程缓存：配好 TURBO_TOKEN / TURBO_TEAM（Vercel Remote Cache 所有计划免费）后，
+# 在下面补两行即可跨机器复用；留空则 turbo 只用本地 .turbo/cache（由 composite setup 恢复）。
+#   TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+#   TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+        with:
+          cache_suffix: lint
+      # 根目录脚本（scripts/、*.config.js）不在任何包的 lint 任务里，由这条覆盖。
+      # 不带 --fix：CI 只校验，不在 runner 上静默改代码。
+      - name: ESLint
+        run: pnpm lint:ci
+      # 格式化从「提交时顺手改写」升级为门禁：PR 里出现未格式化文件即红。
+      - name: Prettier
+        run: pnpm format:check
+
+  typecheck:
+    name: Typecheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+        with:
+          cache_suffix: typecheck
+      # turbo 的 typecheck 依赖 ^build：内部包会先被构建，无需 composite 预构建
+      - name: Typecheck
+        run: pnpm typecheck
+      # 测试巡检：挡住零断言 / 纯委托 controller / .only / .skip / 碎片 spec / 影子 spec
+      - name: Audit tests
+        run: node scripts/audit-tests.mjs --fail
+
+  workflows-lint:
+    name: Workflow lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # actionlint 查表达式拼错、needs 指向不存在的 job、inputs 名字错、shellcheck。
+      # 用官方 docker 镜像而不是第三方 action：少一个需要信任的 action，也就不必再给它钉 SHA。
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12
+
+  build:
+    name: Build apps
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+        with:
+          cache_suffix: build
+      # lint / 单测都不覆盖打包期失败：React Compiler 的回调提升、ESM 相对导入漏 .js、
+      # tailwind/vite 插件配置、Nest 的 tsc 产物与装饰器元数据。
+      - name: Build all packages
+        run: pnpm build
+
+  # 单测矩阵：一个 job 定义 → 六个包并行。此前是六段逐字复制的 YAML（约 180 行），
+  # 新增包时最容易漏的就是「再抄一段」这一步；矩阵把遗漏变成不可能。
+  # 全部走 turbo run：只有经过 turbo 才有任务哈希，本地/远程缓存才生效。
+  test:
+    name: Test ${{ matrix.label }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write # 覆盖率评论（仅同仓 PR，见下方 if）
+    strategy:
+      # 默认 true：一腿失败会取消其余腿，覆盖率 artifact 缺失会让 sonarqube 直接挂
+      fail-fast: false
+      matrix:
+        include:
+          - pkg: '@lucy/backend'
+            label: backend
+            dir: apps/backend
+            artifact: backend-coverage
+            path: apps/backend/coverage
+            sonar: true
+            comment: true
+          - pkg: '@lucy/frontend'
+            label: frontend
+            dir: apps/frontend
+            artifact: frontend-coverage
+            path: apps/frontend/coverage
+            sonar: true
+            comment: true
+          - pkg: '@lucy/shared'
+            label: shared
+            dir: packages/shared
+            artifact: shared-coverage
+            path: packages/shared/coverage
+            sonar: true
+            comment: false
+          - pkg: '@coool/file-nest'
+            label: file-nest
+            dir: packages/file-nest
+            artifact: file-nest-coverage
+            path: packages/file-nest/coverage
+            sonar: true
+            comment: false
+          - pkg: '@coool/react-view-state'
+            label: react-view-state
+            dir: packages/react-view-state
+            artifact: react-view-state-coverage
+            path: packages/react-view-state/coverage
+            sonar: true
+            comment: false
+          # desktop 不在 sonar.javascript.lcov.reportPaths 里（整块在 coverage.exclusions 中），
+          # 因此只跑门禁、不上传 artifact —— 传了没人消费，纯占配额。
+          - pkg: '@lucy/desktop'
+            label: desktop
+            dir: apps/desktop
+            artifact: ''
+            path: ''
+            sonar: false
+            comment: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+        with:
+          cache_suffix: ${{ matrix.label }}
+      - name: Test with coverage
+        run: pnpm exec turbo run test:cov --filter=${{ matrix.pkg }}
+
+      - name: Upload coverage
+        if: matrix.sonar
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.path }}
+          if-no-files-found: error
+          retention-days: 1
+
+      # 只在两个主战场（backend / frontend）发评论：七个包各发一条会变成噪音。
+      # fork PR 的 token 只读，写评论会失败，所以限定同仓 PR。
+      - name: Coverage comment
+        if: >-
+          always() && github.event_name == 'pull_request' && matrix.comment && github.event.pull_request.head.repo.full_name == github.repository
+        uses: davelosert/vitest-coverage-report-action@74c2d9210b4fc44c84d8213f61d7ec99837b7aa0 # v2
+        with:
+          working-directory: ${{ matrix.dir }}
+          name: ${{ matrix.label }}
+
+  # redis 包的真集成测试需要 RedisBloom，而 services 只能挂在整个 job 上，所以单独成 job。
+  redis-tests:
+    name: Test redis
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      redis:
+        image: redis/redis-stack-server:7.2.0-v16
+        ports:
+          - 6379:6379
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+        with:
+          cache_suffix: redis
+      - name: Test with coverage
+        run: pnpm exec turbo run test:cov --filter=@coool/redis-nest
+      - name: Upload coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: redis-coverage
+          path: packages/redis/coverage
+          if-no-files-found: error
+          retention-days: 1
+
+  # 后端 e2e：真 Postgres + Redis，跑迁移往返（migrate → revert → migrate）与接口级全链路。
+  # 直接起真进程，不经 turbo，因此需要预构建内部包。
+  backend-e2e:
+    name: Backend e2e
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      redis:
+        image: redis/redis-stack-server:7.2.0-v16
+        ports:
+          - 6379:6379
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+        with:
+          cache_suffix: backend-e2e
+          need_internal_builds: 'true'
+      - name: Backend e2e
+        run: pnpm --filter @lucy/backend test:e2e
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: 5432
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: 6379
+
+  frontend-e2e:
+    name: Frontend e2e smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+        with:
+          cache_suffix: frontend-e2e
+          need_internal_builds: 'true'
+      - name: Cache Playwright browsers
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: playwright-${{ runner.os }}-
+      # 只装 chromium：整套冒烟在浏览器网络层拦掉全部 /api，不需要后端
+      - name: Install Playwright browser
+        run: pnpm --filter @lucy/frontend exec playwright install --with-deps chromium
+      - name: Frontend e2e smoke
+        run: pnpm --filter @lucy/frontend test:e2e
+      # 成功也传：修好之后想回看报告、对比前后差异时才有东西可看
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: frontend-playwright-report
+          path: |
+            apps/frontend/playwright-report
+            apps/frontend/test-results
+          if-no-files-found: ignore
+          retention-days: 3
+
+  # 跨栈 e2e：真浏览器 → dev server(/api 代理) → 真 NestJS → 真 Postgres。
+  # 补的是另外两个 job 之间的死角：冒烟把 /api 全拦成假信封、backend-e2e 只用 supertest，
+  # 两套永不相遇，于是「后端真实响应能否被前端正确渲染」没有任何 job 覆盖。
+  frontend-stack-e2e:
+    name: Frontend e2e stack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      redis:
+        image: redis/redis-stack-server:7.2.0-v16
+        ports:
+          - 6379:6379
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+        with:
+          cache_suffix: frontend-stack-e2e
+          need_internal_builds: 'true'
+      - name: Cache Playwright browsers
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: playwright-${{ runner.os }}-
+      - name: Install Playwright browser
+        run: pnpm --filter @lucy/frontend exec playwright install --with-deps chromium
+      # 这里起的是真后端进程，test/support/setup.ts 注入的测试密钥不生效，必须由 job 环境提供
+      - name: Frontend e2e stack
+        run: pnpm --filter @lucy/frontend test:e2e:stack
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: 5432
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: 6379
+          JWT_SECRET: ci-stack-e2e-jwt-secret-32-chars-minimum
+          MODEL_PROVIDER_SECRET_KEY: ci-stack-e2e-model-provider-secret-32-chars
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: frontend-stack-playwright-report
+          path: |
+            apps/frontend/playwright-report
+            apps/frontend/test-results
+          if-no-files-found: ignore
+          retention-days: 3
+
+  # 契约生成物漂移：openapi.ts 是提交进仓库的生成产物，改后端 DTO/实体后必须重新生成。
+  # pre-commit 会跑 typegen，但 --no-verify 或忘记提交都会让契约静默落后。
+  contract-drift:
+    name: Contract drift
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+        with:
+          cache_suffix: contract-drift
+      # 生成脚本会编译 AppModule；两个 required secret 由 test/support/setup.ts 注入
+      - name: Regenerate contract types
+        run: pnpm typegen
+      - name: Fail if generated types are stale
+        run: |
+          if ! git diff --exit-code packages/shared/src/generated/openapi.ts; then
+            echo "::error::packages/shared/src/generated/openapi.ts 与后端契约不一致，请在本地跑 pnpm typegen 并提交"
+            exit 1
+          fi
+
+  # 发布产物校验：三个可发布包（未声明 private）此前从没被 pack 过。
+  # 实测过 @coool/redis-nest 的 tarball：exports.types 指向 ./src/index.ts 而 files 只有 ["dist"]，
+  # 消费者在 node16/nodenext/bundler 下解析类型直接失败 —— tsc / lint / vitest 全都发现不了。
+  pack-check:
+    name: Package artifacts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+        with:
+          cache_suffix: pack-check
+      - name: Build all packages
+        run: pnpm build
+      - name: Verify packed artifacts
+        run: pnpm pack:verify
+
+  sonarqube:
+    name: SonarCloud
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    needs: [test, redis-tests]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # SonarCloud 需要完整历史
+      - name: Download backend coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: backend-coverage
+          path: apps/backend/coverage
+      - name: Download frontend coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: frontend-coverage
+          path: apps/frontend/coverage
+      - name: Download redis coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: redis-coverage
+          path: packages/redis/coverage
+      - name: Download shared coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: shared-coverage
+          path: packages/shared/coverage
+      - name: Download file-nest coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: file-nest-coverage
+          path: packages/file-nest/coverage
+      - name: Download react-view-state coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: react-view-state-coverage
+          path: packages/react-view-state/coverage
+      - name: SonarCloud Scan
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: https://sonarcloud.io
+
+  # 唯一的聚合必需检查：规则集只勾这一项，新增/改名 job 只需调整 needs，不必再动规则集，
+  # 也不会再出现「job 改名 → 必需检查静默消失 → 红着也能合」。
+  # if: !cancelled() 是必需的：只写 needs: 的 job 在被依赖任务失败时会被判成 skipped，
+  # 而 skipped 的必需检查在 GitHub 上显示为成功、不阻挡合并——那样聚合反而把红变绿。
+  ci-success:
+    name: CI success
+    if: ${{ !cancelled() }}
+    needs:
+      - lint
+      - typecheck
+      - workflows-lint
+      - build
+      - test
+      - redis-tests
+      - backend-e2e
+      - frontend-e2e
+      - frontend-stack-e2e
+      - contract-drift
+      - pack-check
+      - sonarqube
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fail if any required job did not succeed
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: exit 1

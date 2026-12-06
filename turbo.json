@@ -1,5 +1,25 @@
 {
   "$schema": "https://turbo.build/schema.json",
+  "globalEnv": [
+    "CI",
+    "NODE_ENV",
+    "VITEST*",
+    "DB_*",
+    "REDIS_*",
+    "JWT_*",
+    "MODEL_PROVIDER_*",
+    "MODEL_TEST_*",
+    "FILE_*",
+    "UPLOAD_DIR",
+    "OUTBOUND_*",
+    "AI_*",
+    "OLLAMA_*",
+    "LOG_*",
+    "PORT",
+    "E2E_*",
+    "LUCY_BACKEND_URL",
+    "TURBO_TELEMETRY_DISABLED"
+  ],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
@@ -22,49 +42,11 @@
     "lint:ci": {},
     "test": {
       "dependsOn": ["^build"],
-      "outputs": [],
-      "env": [
-        "CI",
-        "NODE_ENV",
-        "VITEST*",
-        "DB_*",
-        "REDIS_*",
-        "JWT_*",
-        "MODEL_PROVIDER_*",
-        "MODEL_TEST_*",
-        "FILE_*",
-        "UPLOAD_DIR",
-        "OUTBOUND_*",
-        "AI_*",
-        "OLLAMA_*",
-        "LOG_*",
-        "PORT",
-        "E2E_*",
-        "LUCY_BACKEND_URL"
-      ]
+      "outputs": []
     },
     "test:cov": {
       "dependsOn": ["^build"],
-      "outputs": ["coverage/**"],
-      "env": [
-        "CI",
-        "NODE_ENV",
-        "VITEST*",
-        "DB_*",
-        "REDIS_*",
-        "JWT_*",
-        "MODEL_PROVIDER_*",
-        "MODEL_TEST_*",
-        "FILE_*",
-        "UPLOAD_DIR",
-        "OUTBOUND_*",
-        "AI_*",
-        "OLLAMA_*",
-        "LOG_*",
-        "PORT",
-        "E2E_*",
-        "LUCY_BACKEND_URL"
-      ]
+      "outputs": ["coverage/**"]
     },
     "typecheck": {
       "dependsOn": ["^build"]
