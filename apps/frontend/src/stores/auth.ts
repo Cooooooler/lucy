@@ -1,6 +1,7 @@
 import { clearViewCaches } from '@coool/react-view-state';
 import { createStore } from '@tanstack/store';
 import type { User } from '../api/types';
+import { queryClient } from '../queryClient';
 
 export interface AuthState {
   user: User | null;
@@ -36,6 +37,9 @@ export function logout() {
   authStore.setState(() => ({ user: null, accessToken: null }));
   // 视图缓存里是上一个账号的筛选、视图状态与滚动位置，登出（含会话过期）时一并清空
   clearViewCaches();
+  // 服务端缓存同样要清：列表类查询有 3 分钟 staleTime，留着会在切换账号后先渲染
+  // 上一个账号的数据（默认 staleTime=0 的详情虽然会立刻重取，也没有保留的必要）
+  queryClient.clear();
 }
 
 // 刷新失败 → 清空本地会话并通知跳转
