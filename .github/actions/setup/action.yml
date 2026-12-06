@@ -32,7 +32,7 @@ runs:
         node-version-file: .nvmrc
 
     - name: Restore turbo cache
-      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .turbo/cache
         # 键里带 job 与 suffix：不同 job / matrix 腿的任务图不同，混用一个键只会互相覆盖
