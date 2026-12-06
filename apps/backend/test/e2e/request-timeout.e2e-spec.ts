@@ -19,13 +19,22 @@ import { expect, it } from 'vitest';
  */
 const TIMEOUT_MS = 1;
 
-/** 读请求：1ms 阈值下必然超时；重试仅用于吸收「本机 Postgres 快到亚毫秒」的抖动 */
+/**
+ * 读请求：重复直到拿到一次 408。
+ *
+ * 1ms 阈值是一场真实的竞速——实测同一条列表路由（`GET /v1/ai/conversations`，一次
+ * Postgres 查询）连打 20 次，**10 次在 1ms 内就拿到首个值而返回 200**。所以单次断言必然
+ * 抖动，必须重试；上界取 20 次（0.5^20 ≈ 1e-6），同时仍能钉住契约：拦截器被删或失效时
+ * 20 次全是 200，断言照样红。
+ */
+const MAX_ATTEMPTS = 20;
+
 async function readUntilTimedOut(
   server: Server,
   accessToken: string,
 ): Promise<{ status: number; body: unknown }> {
   let last = { status: 0, body: null as unknown };
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     const res = await request(server)
       .get('/v1/ai/conversations?limit=20')
       .set('Authorization', `Bearer ${accessToken}`);
