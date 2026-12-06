@@ -29,6 +29,33 @@ const TIMEOUT_MS = 1;
  */
 const MAX_ATTEMPTS = 20;
 
+/**
+ * 用指定阈值启动一个真实应用。
+ *
+ * ⚠️ 这个 helper **依赖 vitest 的按文件模块隔离**（默认开启，`vitest.e2e.config.ts`
+ * 没关它）：只有在本文件首次 `import()` 时 `AppModule` 才重新求值、`ConfigModule.forRoot()`
+ * 才会读到刚设的 env。若将来把 `isolate` 关掉（vitest 的性能提示会建议这么做），env 会
+ * 静默不生效——所以返回前显式断言「阈值确实被读到了」，把静默退化变成可读失败。
+ */
+async function startAppWithTimeout(
+  timeoutMs: number,
+): Promise<Awaited<ReturnType<typeof createE2eApp>>> {
+  process.env.REQUEST_TIMEOUT_MS = String(timeoutMs);
+  const { createE2eApp } = await import('@test/support/e2e-auth.helper.js');
+  const built = await createE2eApp();
+  const effective = Number(
+    built.app.get(ConfigService).get('REQUEST_TIMEOUT_MS'),
+  );
+  if (effective !== timeoutMs) {
+    await built.app.close();
+    throw new Error(
+      `REQUEST_TIMEOUT_MS 未生效（期望 ${timeoutMs}，实际 ${effective}）：` +
+        '说明模块求值早于 env 设置——检查 vitest 的 isolate 配置',
+    );
+  }
+  return built;
+}
+
 async function readUntilTimedOut(
   server: Server,
   accessToken: string,
@@ -45,20 +72,10 @@ async function readUntilTimedOut(
 }
 
 it('读请求超过 REQUEST_TIMEOUT_MS：408 + 中文信封；同阈值的写请求不受影响', async () => {
-  process.env.REQUEST_TIMEOUT_MS = String(TIMEOUT_MS);
-
-  const { createE2eApp, registerAndLogin } =
-    await import('@test/support/e2e-auth.helper.js');
-  const { app, server } = await createE2eApp();
+  const { app, server } = await startAppWithTimeout(TIMEOUT_MS);
+  const { registerAndLogin } = await import('@test/support/e2e-auth.helper.js');
 
   try {
-    // 显式确认阈值真的被读到。上面那套「先设 env 再动态 import」依赖 vitest 的按文件
-    // 模块隔离；一旦隔离被关掉或求值顺序变了，env 会静默不生效、用例退化成「200 也算过」。
-    // 这条断言把它变成可读的失败。
-    expect(Number(app.get(ConfigService).get('REQUEST_TIMEOUT_MS'))).toBe(
-      TIMEOUT_MS,
-    );
-
     // 唯一账号：本用例可脱离「先重建库」单独重跑（固定名会在第二次注册时 409）
     const suffix = `${Date.now()}`;
     const { accessToken } = await registerAndLogin(server, `timeout-${suffix}`);

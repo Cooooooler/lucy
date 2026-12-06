@@ -1,4 +1,7 @@
+import { Conversation } from '@/ai/entities/conversation.entity.js';
+import { ModelProvider } from '@/model-provider/entities/model-provider.entity.js';
 import { ModelClientFactory } from '@/model-provider/model-client.factory.js';
+import { User } from '@/users/user.entity.js';
 import { INestApplication } from '@nestjs/common';
 import {
   type ApiBody,
@@ -47,7 +50,15 @@ const sleep = (ms: number) =>
  * 而首条消息的标题生成（`ConversationTitleService`）另外依赖 `client.invoke()`——
  * 两个形状都必须实现，否则首轮问答会走「标题生成失败」的 warn 分支，用例就测不到真实装配。
  */
-const fakeChat = {
+/** 被测服务真正消费的字段形状：标题生成只看 `invoke().content`，流式只看异步迭代的分片 */
+interface FakeChatShape {
+  invoke: () => Promise<{ content: unknown }>;
+  stream: () => Promise<
+    AsyncIterable<{ content: unknown; response_metadata?: unknown }>
+  >;
+}
+
+const fakeChat: FakeChatShape = {
   invoke: () => Promise.resolve({ content: '流式标题' }),
   stream: () => {
     const chunks = [...streamPlan];
@@ -292,14 +303,11 @@ describe('AI streaming chat (e2e)', () => {
   });
 
   afterAll(async () => {
-    // 级联删除：会话删除会带走 ai_messages
-    await dataSource.query('DELETE FROM ai_conversations WHERE user_id = $1', [
-      userId,
-    ]);
-    await dataSource.query('DELETE FROM model_providers WHERE owner_id = $1', [
-      userId,
-    ]);
-    await dataSource.query('DELETE FROM users WHERE id = $1', [userId]);
+    // 经仓储删除（与 request-limits.e2e-spec.ts 一致）：外键与级联由实体声明决定，
+    // 新增关联表时不会漏删，也不用在这里维护表名与级联顺序。会话删除会带走 ai_messages。
+    await dataSource.getRepository(Conversation).delete({ userId });
+    await dataSource.getRepository(ModelProvider).delete({ ownerId: userId });
+    await dataSource.getRepository(User).delete({ id: userId });
     await app.close();
   });
 
