@@ -147,6 +147,53 @@ jobs:
           path: apps/frontend/playwright-report
           retention-days: 1
 
+  # 跨栈 e2e：真浏览器 → 前端 dev server(/api 代理) → 真 NestJS → 真 Postgres。
+  # 补的是另外两个 job 之间的死角：冒烟把 /api 全拦成假信封、backend-e2e 只用
+  # supertest 自己发请求，两套永不相遇，于是「后端真实响应能否被前端正确渲染」
+  # 没有任何 job 覆盖。前置条件与 backend-e2e 相同（PG + Redis），因此两边 services
+  # 保持一致；库由 test:e2e:stack 脚本先跑 prepare-e2e-db.ts 重建为 lucy_test。
+  frontend-stack-e2e:
+    name: Frontend e2e stack
+    runs-on: ubuntu-24.04
+    services:
+      redis:
+        image: redis/redis-stack-server:7.2.0-v16
+        ports:
+          - 6379:6379
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Install Playwright browser
+        run: pnpm --filter @lucy/frontend exec playwright install --with-deps chromium
+      # 这里启动的是**真后端进程**（不是 vitest 里的 AppModule），所以 test/support/setup.ts
+      # 注入的测试密钥不生效，必须由 job 环境提供两个 required secret（本地由 .env 提供）。
+      - name: Frontend e2e stack
+        run: pnpm --filter @lucy/frontend test:e2e:stack
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: 5432
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: 6379
+          JWT_SECRET: ci-stack-e2e-jwt-secret-32-chars-minimum
+          MODEL_PROVIDER_SECRET_KEY: ci-stack-e2e-model-provider-secret-32-chars
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-stack-playwright-report
+          path: apps/frontend/playwright-report
+          retention-days: 1
+
   redis-tests:
     name: Redis package tests with coverage
     runs-on: ubuntu-24.04

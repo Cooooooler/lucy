@@ -55,7 +55,9 @@ export const rendererChunkSizeWarningLimit = 1700;
  */
 export const rendererProxy = {
   '/api': {
-    target: 'http://localhost:3000',
+    // 目标可覆盖：跨栈 e2e（test/stack）把后端起在 3100 并用 LUCY_DEV_API_TARGET 指过来，
+    // 既避免与本机已开的 dev 后端抢 3000，也避免误连到指向开发库的实例。
+    target: process.env.LUCY_DEV_API_TARGET ?? 'http://localhost:3000',
     rewrite: (path: string) => path.replace('/api', ''),
     changeOrigin: true,
   },

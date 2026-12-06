@@ -37,7 +37,9 @@ const SKIP_DIRS = new Set([
   '.turbo',
   'out',
 ]);
-const TEST_FILE = /\.(spec|test)\.[cm]?[jt]sx?$/;
+// 后端 e2e 用 `*.e2e-spec.ts` 命名（不是 `.spec.ts` 后缀），漏掉这一支等于
+// 那批文件从未进过巡检：`.only`/`.skip`/零断言守卫对它们完全失效
+const TEST_FILE = /\.(spec|test)\.[cm]?[jt]sx?$|\.e2e-spec\.[cm]?[jt]sx?$/;
 const EXPECT = /\bexpect\s*\(/g;
 const MOCK_ASSERT = /\btoHaveBeenCalled[A-Za-z]*/g;
 const FOCUSED = /\b(?:it|test|describe)\.only\s*\(/g;
@@ -51,8 +53,9 @@ const MIN_IT_BLOCKS = 3;
 // 目录预算默认上限；具体目录可在基线里收紧
 const DEFAULT_MAX_SPECS_PER_DIR = 14;
 const IT_BLOCK = /^\s*(?:it|test)(?:\.each)?\s*\(/gm;
-// e2e 常见「一个 it + 循环遍历全路由」的写法，行数与该形状无关，不参与碎片判定
-const E2E_PATH = /(^|\/)test\/e2e\//;
+// 浏览器驱动的套件（test/e2e 冒烟、test/stack 跨栈）常见「一个场景一个文件」的写法——
+// 冒烟是「一个 it 循环遍历全路由」，跨栈是一条黄金路径，行数与该形状无关，不参与碎片判定
+const E2E_PATH = /(^|\/)test\/(e2e|stack)\//;
 // 影子守卫：spec 文件名与某个源文件名相同时，它就是「跟着源文件长出来」的文件。
 // 这是测试数量随源文件线性膨胀的直接机制（实测每新增 1 个 src 文件配套 1.19 个 spec）。
 // 覆盖率是聚合口径（未开 perFile），所以「新加函数必须新加文件」并非门禁要求，

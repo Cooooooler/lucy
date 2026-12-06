@@ -18,5 +18,11 @@
 
     "erasableSyntaxOnly": true
   },
-  "include": ["vite.config.ts", "playwright.config.ts", "test/e2e"]
+  "include": [
+    "vite.config.ts",
+    "playwright.config.ts",
+    "playwright.stack.config.ts",
+    "test/e2e",
+    "test/stack"
+  ]
 }
