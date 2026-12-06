@@ -103,6 +103,22 @@ describe('AI 对话周边辅助', () => {
       ).rejects.toThrow('标题生成超时');
       expect(conversationRepo.update).not.toHaveBeenCalled();
     });
+
+    it('signal 已中止：以 reason 拒绝且不写回（SSE 断线不拖住正文流）', async () => {
+      messageRepo.findOne.mockResolvedValue(
+        Object.assign(new Message(), { content: 'hi' }),
+      );
+      modelClientFactory.buildChat.mockReturnValue(
+        client(() => new Promise(() => {})),
+      );
+      const controller = new AbortController();
+      controller.abort(new Error('aborted'));
+
+      await expect(
+        service.generate(conv(), provider, controller.signal),
+      ).rejects.toThrow('aborted');
+      expect(conversationRepo.update).not.toHaveBeenCalled();
+    });
   });
 
   // 原 tokenizer.service.spec.ts
