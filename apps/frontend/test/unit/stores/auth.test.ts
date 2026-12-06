@@ -1,3 +1,4 @@
+import { queryClient } from '@/queryClient';
 import {
   applyTokens,
   authStore,
@@ -12,6 +13,9 @@ import { makeUser } from '@test/support/fixtures';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const user = makeUser();
+
+// 与 knowledgeKeys.baseList 同形：前缀 + 过滤参数，且带 3 分钟 staleTime
+const knowledgeListKey = ['knowledge', 'bases', 'list', { limit: 20 }];
 
 describe('authStore', () => {
   beforeEach(() => {
@@ -48,6 +52,14 @@ describe('authStore', () => {
     writeScrollOffset('knowledge-list', 480);
     logout();
     expect(readScrollOffset('knowledge-list')).toBe(0);
+  });
+
+  it('logout 一并清空服务端查询缓存（避免下一个账号读到上一个账号的数据）', () => {
+    login(user);
+    queryClient.setQueryData(knowledgeListKey, { pages: [], pageParams: [] });
+    logout();
+    expect(queryClient.getQueryData(knowledgeListKey)).toBeUndefined();
+    expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
   });
 
   it('默认会话过期回调为空操作', () => {
