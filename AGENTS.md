@@ -28,7 +28,7 @@ pnpm + Turborepo monorepo（`pnpm-workspace.yaml` 声明 `apps/*` 和 `packages/
 | `pnpm test` | Turbo 跑测试（**turbo.json 中 test 依赖 build，会先构建**；不带覆盖率） |
 | `pnpm test:cov` | Turbo 跑各包覆盖率门禁（全局 ≥80%，CI 与 pre-push 使用） |
 | `pnpm test:projects` | 根 `vitest.config.ts` 一次跑完 7 个单测 project（统一报告、本地按需跑；CI 与 `pnpm test` 仍走 turbo 逐包） |
-| `pnpm test:audit` | 测试巡检（零断言 / 纯委托 / `.only` / `.skip` / 碎片 / 影子 / 目录预算）；**默认只报告、退出码 0**，加 `--fail` 才拦人 |
+| `pnpm test:audit` | 测试巡检（零断言 / 纯委托 / `.only` / `.skip` / 碎片 / 影子 / 目录预算），已带 `--fail`，与 CI / pre-push 同语义 |
 | `pnpm typecheck` | Turbo 跑 typecheck（依赖 `^build`，先构建依赖包） |
 | `pnpm typegen` | 从后端 Swagger spec 重新生成共享契约类型（先 `gen:openapi` 出 spec，再 openapi-typescript） |
 | `pnpm format` | 根目录 prettier 全量格式化 |
@@ -195,7 +195,9 @@ spec 文件按**职责域**命名，不按源文件命名。允许新建或拆�
 
 ### 门禁
 
-`pnpm test:audit`（`scripts/audit-tests.mjs`）检查：零断言、纯委托 controller 断言、`.only`、`.skip`/`.todo`、**新增碎片 spec**（< 40 行或 < 3 个 `it`，e2e 除外）、**新增影子 spec**、**目录 spec 数量超预算**（默认 14）。根 `test:audit` **默认只报告（退出码 0）**；要让它真拦人必须加 `--fail`——CI 与 pre-push 都是 `node scripts/audit-tests.mjs --fail`。
+`pnpm test:audit`（`scripts/audit-tests.mjs`）检查：零断言、纯委托 controller 断言、`.only`、`.skip`/`.todo`、**新增碎片 spec**（< 40 行或 < 3 个 `it`，e2e 除外）、**新增影子 spec**、**目录 spec 数量超预算**（默认 14）。根 `test:audit` 已带 `--fail`，与 CI、pre-push（`node scripts/audit-tests.mjs --fail`）同语义；脚本本身不带 `--fail` 时只报告、退出码 0。
+
+**已知缺口**：`_auth` 路由的 `beforeLoad` 守卫只有一条「导出的是函数」的结构断言（`test/unit/routes/_auth.test.tsx`），改成空实现整套测试仍然全绿。补这条行为应该加在 Playwright 冒烟里（切一个「未登录」网络变体，断言落到 `/login`），而不是再堆一套 Router 单测夹具。
 
 #### 影子 spec 是本仓防膨胀的主守卫
 
