@@ -131,6 +131,7 @@ pnpm --filter @lucy/backend db:migrate / db:revert / db:show  # 数据库迁移
 - 逐条给结论，只有三种：**修** / **转跟进**（另开 issue 或并入收口 PR，写明理由）/ **不采纳**（必须写理由——评审会来回摆动，例如「某条恰是上一轮评审明确要求的写法」；结论有事实错误时也在此列出，如「该规则在 JS 中不成立」）
 - **把要改的攒齐一次 push**：每次 push 都可能引出新一轮评审，逐条改逐条推会把 PR 淹没在重叠评论里
 - 需要评审时：push **不会**触发（`pr-skill-review.yml` 现**只有手动入口**），改完后在 PR 里评论 **`/skill-review`** 手动要一轮（限 `OWNER`/`MEMBER`/`COLLABORATOR`）；合并前必须完成这一步（详见「5. 合并与收尾」的评审前置）
+- **Windows / MSYS2 下不要用命令行直接传 `/skill-review`**：以 `/` 开头的参数会被 shell 当路径转换，评论正文变成 `C:/Users/.../skill-review`，工作流的 `startsWith(body, '/skill-review')` 不成立，于是 run 只显示 `skipped`（实测撞过一次，且跳过时不给任何原因提示）。改用 `gh pr comment <n> --body-file <文件>`（文件内容不参与参数转换），或前置 `MSYS_NO_PATHCONV=1`。
 - 评审轮次多、条目散时，补一条**处置表评论**（逐条：已修 / 转跟进 / 保留 + 理由，并指向跟进的 issue/PR），后来者不必翻评论历史
 
 ### 5. 合并与收尾
