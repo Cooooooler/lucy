@@ -1,3 +1,7 @@
+import { BackendFileEntity } from '@/knowledge/entities/backend-file.entity.js';
+import { KnowledgeBase } from '@/knowledge/entities/knowledge-base.entity.js';
+import { KnowledgeDocument } from '@/knowledge/entities/knowledge-document.entity.js';
+import { User } from '@/users/user.entity.js';
 import { INestApplication } from '@nestjs/common';
 import {
   type ApiBody,
@@ -34,8 +38,11 @@ describe('Request size & rate limits (e2e)', () => {
 
   const auth = () => ({ Authorization: `Bearer ${token}` });
 
-  const countOf = async (sql: string): Promise<number> => {
-    const rows = await dataSource.query<{ count: number }[]>(sql, [userId]);
+  const countOf = async (
+    sql: string,
+    params: unknown[] = [userId],
+  ): Promise<number> => {
+    const rows = await dataSource.query<{ count: number }[]>(sql, params);
     return rows[0].count;
   };
 
@@ -58,16 +65,16 @@ describe('Request size & rate limits (e2e)', () => {
   });
 
   afterAll(async () => {
-    // 级联顺序：文档 → 文件元数据 → 知识库 → 用户
-    await dataSource.query(
-      'DELETE FROM knowledge_documents WHERE knowledge_base_id = $1',
-      [kbId],
-    );
-    await dataSource.query('DELETE FROM files WHERE owner_id = $1', [userId]);
-    await dataSource.query('DELETE FROM knowledge_bases WHERE owner_id = $1', [
-      userId,
-    ]);
-    await dataSource.query('DELETE FROM users WHERE id = $1', [userId]);
+    // 经仓储删除（而不是裸表名 + 手写级联顺序）：外键与级联由实体声明决定，
+    // 将来新增关联表时这里不会漏删，也不会因为顺序写错而报 FK 冲突
+    await dataSource
+      .getRepository(KnowledgeDocument)
+      .delete({ knowledgeBaseId: kbId });
+    await dataSource
+      .getRepository(BackendFileEntity)
+      .delete({ ownerId: userId });
+    await dataSource.getRepository(KnowledgeBase).delete({ id: kbId });
+    await dataSource.getRepository(User).delete({ id: userId });
     await app.close();
   });
 
@@ -88,7 +95,8 @@ describe('Request size & rate limits (e2e)', () => {
       .expect(200);
     expect(
       await countOf(
-        'SELECT count(*)::int AS count FROM knowledge_documents WHERE knowledge_base_id = (SELECT id FROM knowledge_bases WHERE owner_id = $1 LIMIT 1)',
+        'SELECT count(*)::int AS count FROM knowledge_documents WHERE knowledge_base_id = $1',
+        [kbId],
       ),
     ).toBe(0);
   });
@@ -112,7 +120,8 @@ describe('Request size & rate limits (e2e)', () => {
     // 校验在处理器之前就失败：既没有文档行，也没有文件元数据行
     expect(
       await countOf(
-        'SELECT count(*)::int AS count FROM knowledge_documents WHERE knowledge_base_id = (SELECT id FROM knowledge_bases WHERE owner_id = $1 LIMIT 1)',
+        'SELECT count(*)::int AS count FROM knowledge_documents WHERE knowledge_base_id = $1',
+        [kbId],
       ),
     ).toBe(0);
     expect(
@@ -122,16 +131,24 @@ describe('Request size & rate limits (e2e)', () => {
     ).toBe(0);
   });
 
-  it('同一 IP 对同一路由的第 101 次请求 → 429 + 中文文案（ttl 60s / limit 100）', async () => {
+  it('同一 IP 对同一路由超过配额的请求 → 429 + 中文文案', async () => {
     // 本文件独占该处理器（GET /v1/ai/conversations → AiController.list）：
     // 计数键含「控制器名-处理器名」，且 ThrottlerStorage 随本测试应用实例创建，
     // 因此既不会污染其它 e2e 文件，也不会被它们的历史请求带偏。
-    const statuses: number[] = [];
-    for (let i = 0; i < 100; i++) {
+    //
+    // 配额**从真实响应头取**，不把 CommonModule 里的 limit 抄第二份：配置调整时
+    // 这条用例自动跟随；而每次请求都断言 200，被限流时能指出具体是第几次。
+    const first = await request(server).get('/v1/ai/conversations').set(auth());
+    expect(first.status).toBe(200);
+    const limit = Number(first.headers['x-ratelimit-limit']);
+    expect(Number.isInteger(limit) && limit > 0).toBe(true);
+
+    for (let i = 1; i < limit; i += 1) {
       const res = await request(server).get('/v1/ai/conversations').set(auth());
-      statuses.push(res.status);
+      expect(res.status, `第 ${i + 1} 次请求（配额 ${limit}）不该被限流`).toBe(
+        200,
+      );
     }
-    expect(new Set(statuses)).toEqual(new Set([200]));
 
     const blocked = await request(server)
       .get('/v1/ai/conversations')

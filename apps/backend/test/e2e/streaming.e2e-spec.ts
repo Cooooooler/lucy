@@ -64,7 +64,17 @@ const fakeChat = {
   },
 };
 
-const fakeFactory = { buildChat: () => fakeChat };
+/**
+ * 与真实工厂的方法形状**同型**：`buildChat` 的入参或返回类型一变（例如新增必需参数、
+ * 换掉 BaseChatModel），这里会在 typecheck 阶段报错，而不是运行期以
+ * `undefined is not a function` 静默走 warn 分支。
+ * 返回值上的断言无法避免：`BaseChatModel` 是 class，手写替身不可能完整实现它，
+ * 因此只在**出口处**转换成真实返回类型，并把这个代价写在这里。
+ */
+const fakeFactory: Pick<ModelClientFactory, 'buildChat'> = {
+  buildChat: () =>
+    fakeChat as unknown as ReturnType<ModelClientFactory['buildChat']>,
+};
 
 /** SSE 帧的 JSON 形状（delta / done / error 三类，见 AiController.send 的 ApiOperation） */
 interface StreamEvent {
@@ -198,14 +208,23 @@ async function messageRows(conversationId: string): Promise<MessageRow[]> {
 }
 
 /** 失败行的落库是 fire-and-forget（见 ChatStreamService.saveFailure），只能轮询等它出现 */
+/**
+ * 等 fire-and-forget 的失败行落库。
+ *
+ * `ChatStreamService.saveFailure` 刻意不 await（不能因为落库拖住/中断响应），所以这里
+ * 只能观测「最终落库」这个结果。上界 2s：单条 INSERT 通常几十毫秒内完成，超时即说明
+ * 「失败行没落库」这条契约破了——把已观测到的行带进错误信息，便于一眼看出是没写还是写错。
+ */
 async function waitForAiRow(conversationId: string): Promise<MessageRow[]> {
-  // 上界 5s：CI 上共享库偶发慢，单次 INSERT 也可能排在别人的查询之后
-  for (let attempt = 0; attempt < 250; attempt++) {
+  for (let attempt = 0; attempt < 100; attempt++) {
     const rows = await messageRows(conversationId);
     if (rows.some((row) => row.role === 'ai')) return rows;
     await sleep(20);
   }
-  throw new Error(`AI 行未在 5s 内落库：conversation=${conversationId}`);
+  const observed = await messageRows(conversationId);
+  throw new Error(
+    `AI 行未在 2s 内落库：conversation=${conversationId} 已观测=${JSON.stringify(observed)}`,
+  );
 }
 
 describe('AI streaming chat (e2e)', () => {

@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import type { Server } from 'node:http';
 import request from 'supertest';
 import { expect, it } from 'vitest';
@@ -42,6 +43,13 @@ it('读请求超过 REQUEST_TIMEOUT_MS：408 + 中文信封；同阈值的写请
   const { app, server } = await createE2eApp();
 
   try {
+    // 显式确认阈值真的被读到。上面那套「先设 env 再动态 import」依赖 vitest 的按文件
+    // 模块隔离；一旦隔离被关掉或求值顺序变了，env 会静默不生效、用例退化成「200 也算过」。
+    // 这条断言把它变成可读的失败。
+    expect(Number(app.get(ConfigService).get('REQUEST_TIMEOUT_MS'))).toBe(
+      TIMEOUT_MS,
+    );
+
     // 唯一账号：本用例可脱离「先重建库」单独重跑（固定名会在第二次注册时 409）
     const suffix = `${Date.now()}`;
     const { accessToken } = await registerAndLogin(server, `timeout-${suffix}`);
