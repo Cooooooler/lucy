@@ -12,8 +12,9 @@
 /** 覆盖率骨架：provider 与报告位置；各包在此基础上补 include/exclude/thresholds */
 export const coverageBase = {
   provider: 'v8' as const,
-  // text 给人看，json-summary/lcov 供 Sonar 与 CI 消费
-  reporter: ['text', 'json-summary', 'lcov'],
+  // text 给人看；json-summary 供 Sonar 与 CI 的覆盖率阈值；
+  // json 给 PR 覆盖率评论里的「未覆盖行」明细；lcov 给 SonarCloud
+  reporter: ['text', 'json-summary', 'json', 'lcov'],
   reportsDirectory: './coverage',
 };
 

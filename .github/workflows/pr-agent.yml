@@ -41,10 +41,19 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Run PR Agent
-        # 如需锁定版本（供应链安全 + 避免上游破坏性变更），改用：
-        #   uses: docker://pragent/pr-agent:0.45.0-github_action
-        # 或按 digest 固定：docker://pragent/pr-agent@sha256:<digest>
-        uses: the-pr-agent/pr-agent@main
+        # 供应链：上游的 action 只是一个 docker 包装——action.yaml 里 image 指向
+        # Dockerfile.github_action_dockerhub，而该文件的内容是
+        # `FROM pragent/pr-agent:github_action`（滚动 tag）。所以「钉 action 的 commit SHA」
+        # 钉不住真正被执行的代码：每次 run 依然会拉到该 tag 当时的镜像。
+        # 上游 SECURITY.md「Enhanced Security with Docker Digest」给的唯一彻底写法就是直接
+        # 引用镜像 digest，这里按它固定（同时绕过 Dockerfile 那层间接）。
+        # 升级方式：
+        #   docker buildx imagetools inspect pragent/pr-agent:<ver>-github_action --format '{{.Manifest.Digest}}'
+        # 换 digest 后可核对签名：
+        #   gh attestation verify "oci://index.docker.io/pragent/pr-agent@sha256:<digest>" --repo The-PR-Agent/pr-agent
+        # 本 workflow 没有用 action 的 artifact_path / artifact_instructions 两个输入，
+        # 因此由 action 改为 docker:// 不改变行为（那两个输入留空时等价于不设）。
+        uses: docker://pragent/pr-agent@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd # v0.51.0-github_action 索引 digest（amd64+arm64）
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # DeepSeek API Key，需在仓库 Settings > Secrets and variables > Actions 中添加，
