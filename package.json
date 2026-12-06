@@ -21,7 +21,7 @@
     "prepare": "husky",
     "release": "standard-version",
     "test": "turbo run test",
-    "test:audit": "node scripts/audit-tests.mjs",
+    "test:audit": "node scripts/audit-tests.mjs --fail",
     "test:cov": "turbo run test:cov",
     "test:projects": "vitest run",
     "typecheck": "turbo run typecheck",

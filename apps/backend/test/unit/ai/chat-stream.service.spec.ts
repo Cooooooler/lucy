@@ -92,7 +92,7 @@ describe('ChatStreamService', () => {
         { provide: ModelProviderService, useValue: modelProviderService },
         { provide: ModelClientFactory, useValue: modelClientFactory },
         { provide: ContextService, useValue: contextService },
-        // 标题生成已下沉到 ConversationTitleService，其行为在 conversation-title.service.spec.ts 覆盖
+        // 标题生成已下沉到 ConversationTitleService，其行为在 ai-aux.spec.ts 的 describe('ConversationTitleService') 覆盖
         { provide: ConversationTitleService, useValue: titleService },
         { provide: ShutdownService, useValue: shutdown },
         { provide: ConfigService, useValue: configService },
