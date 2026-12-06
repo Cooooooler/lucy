@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:cov": "vitest run --coverage",
     "test:e2e": "playwright test",
+    "test:e2e:stack": "pnpm --filter @lucy/backend exec tsx test/support/prepare-e2e-db.ts && playwright test -c playwright.stack.config.ts",
     "test:watch": "vitest",
     "typecheck": "tsc -b"
   },

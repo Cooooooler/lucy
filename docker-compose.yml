@@ -29,7 +29,11 @@ services:
     container_name: lucy-postgres
     restart: unless-stopped
     ports:
-      - '127.0.0.1:5432:5432'
+      # 宿主端口可覆盖：Windows 上常被本机 postgres.exe 服务占住 5432（表现为
+      # "ports are not available ... bind: An attempt was made to access a socket"）。
+      # 此时用 POSTGRES_HOST_PORT=5433 docker compose up -d postgres，
+      # 并让后端指向同一端口：DB_PORT=5433（e2e 另需 E2E_DB_PORT=5433）。
+      - '127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432'
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
