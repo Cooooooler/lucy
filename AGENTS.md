@@ -28,7 +28,7 @@ pnpm + Turborepo monorepo（`pnpm-workspace.yaml` 声明 `apps/*` 和 `packages/
 | `pnpm test` | Turbo 跑测试（**turbo.json 中 test 依赖 build，会先构建**；不带覆盖率） |
 | `pnpm test:cov` | Turbo 跑各包覆盖率门禁（全局 ≥80%，CI 与 pre-push 使用） |
 | `pnpm test:projects` | 根 `vitest.config.ts` 一次跑完 7 个单测 project（统一报告、本地按需跑；CI 与 `pnpm test` 仍走 turbo 逐包） |
-| `pnpm test:audit` | 测试巡检：零断言 / 纯委托 / `.only` / `.skip` |
+| `pnpm test:audit` | 测试巡检（零断言 / 纯委托 / `.only` / `.skip` / 碎片 / 影子 / 目录预算）；**默认只报告、退出码 0**，加 `--fail` 才拦人 |
 | `pnpm typecheck` | Turbo 跑 typecheck（依赖 `^build`，先构建依赖包） |
 | `pnpm typegen` | 从后端 Swagger spec 重新生成共享契约类型（先 `gen:openapi` 出 spec，再 openapi-typescript） |
 | `pnpm format` | 根目录 prettier 全量格式化 |
@@ -64,7 +64,7 @@ pnpm --filter @lucy/backend db:migrate / db:revert / db:show  # 数据库迁移
 - **ESM**：所有工作区包 `"type": "module"`（根 `package.json` 未声明，`commitlint.config.js` 是 CJS）。后端 tsconfig 用 `module/moduleResolution: nodenext`，相对导入必须带 `.js` 后缀，`__dirname`/`__filename` 不存在，用 `import.meta.url` 派生（如 `src/db/data-source.ts`）。
 - **不要改动生成文件**：`dist/`、`.turbo/`、前端 `src/routeTree.gen.ts`（TanStack Router 插件生成，已提交但勿手改）、`.tanstack/`、`packages/shared/src/generated/openapi.ts`（openapi-typescript 从后端 Swagger 生成，已提交但勿手改；改后端 DTO/实体后跑 `pnpm typegen` 重新生成）。
 - **shared 是纯 ESM 包**：`exports.types` 指向 `src/index.ts`（类型直接读源码）、`exports.import` 指向 `dist/index.js`。backend（nodenext）与 frontend（bundler）**类型校验直接读源码，改动源码后 typecheck 无需先构建**；但消费方**构建/运行**（backend build、frontend build/test）仍须先 `pnpm --filter @lucy/shared build`（`import` 走 `dist`）。
-- 后端 lint 脚本自带 `--fix`（`eslint "{src,apps,libs,test,scripts}/**/*.ts" --fix`），前端 `pnpm lint` 同样带 `--fix`。
+- `pnpm lint` 各包都带 `--fix`（后端 `eslint "{src,test,scripts}/**/*.ts" --fix`，前端/桌面 `eslint . --fix`）；`lint:ci` 同范围、不带 `--fix`、加 `--max-warnings 0`。
 - Prettier 配置在根目录 `.prettierrc`（单引号、printWidth 80、尾部逗号 all、organize-imports + packagejson + tailwindcss 插件），由 lint-staged 在提交时执行。
 
 ## PR 评审流水线
@@ -123,7 +123,7 @@ pnpm --filter @lucy/backend db:migrate / db:revert / db:show  # 数据库迁移
 要点：
 
 - 评审评论**每次运行都新发一条、且不会自动关闭**，旧评论里的问题可能早已修好——以最新一条 + head 为准
-- 新增了**没有覆盖率上报**的包内源文件会让门禁红：`apps/desktop`（仅 `test/main/**` 计入）与四个 `packages/*` 都已在 Build 里各自有 `test:cov` job，lcov 也全部接进 `sonar.javascript.lcov.reportPaths`；新开一个包必须同时补这两处，否则包内代码在 Sonar 上是 0% 覆盖
+- 新增了**没有覆盖率上报**的包内源文件会让门禁红：四个 `packages/*` 在 Build 里各有 `test:cov` job，lcov 也都接进了 `sonar.javascript.lcov.reportPaths`；新开一个包必须同时补这两处，否则包内代码在 Sonar 上是 0% 覆盖。`apps/desktop` 是**例外**：它有 `desktop-tests` 的 `test:cov`（自建 80% 门槛），但整块在 `sonar.coverage.exclusions` 里、lcov 不上报，不进 Sonar 覆盖率
 - 用 `mergeable_state` 决定能否直接合：`clean` 可直接合；`dirty` 表示与 master 冲突，**在本地**合 master、解冲突、跑测试后再推；`unstable` 是检查未完成或失败
 
 ### 4. 处置评审（一轮改完，不要边审边改）
@@ -195,7 +195,7 @@ spec 文件按**职责域**命名，不按源文件命名。允许新建或拆�
 
 ### 门禁
 
-`pnpm test:audit`（`scripts/audit-tests.mjs`）检查六类问题：零断言、纯委托 controller 断言、`.only`、`.skip`/`.todo`、**新增碎片 spec**（< 40 行或 < 3 个 `it`，e2e 除外）、**新增影子 spec**、**目录 spec 数量超预算**（默认 14）。
+`pnpm test:audit`（`scripts/audit-tests.mjs`）检查：零断言、纯委托 controller 断言、`.only`、`.skip`/`.todo`、**新增碎片 spec**（< 40 行或 < 3 个 `it`，e2e 除外）、**新增影子 spec**、**目录 spec 数量超预算**（默认 14）。根 `test:audit` **默认只报告（退出码 0）**；要让它真拦人必须加 `--fail`——CI 与 pre-push 都是 `node scripts/audit-tests.mjs --fail`。
 
 #### 影子 spec 是本仓防膨胀的主守卫
 
@@ -285,7 +285,7 @@ describe('<能力名>', () => {
   - 基于实体 diff 生成（对**已迁移**的库跑，产出增量）：`pnpm --filter @lucy/backend exec tsx ./node_modules/typeorm/cli.js migration:generate src/db/migrations/Name -d src/db/data-source.ts`
   - 想要「一份描述当前完整结构的初始化迁移」时：删库重建一个空库，把 `DB_NAME` 指向它再按上面的命令生成（`DB_NAME=xxx` 会覆盖 `.env`，因为 dotenv 不覆盖已存在的环境变量）。
   - `migration:generate` 只比对**实体声明得到的信息**：索引方向只能是 ASC（keyset 的降序排序由 Postgres 反向索引扫描满足，不需要 DESC 索引）、列默认值取自实体上的 `default`（如时间列的 `date_trunc('milliseconds', now())` 必须写在实体里）。
-- **e2e 跑在独立测试库上**：连接参数唯一定义在 `test/support/e2e-db-config.ts`（`E2E_DB_*`，缺省 `127.0.0.1:5432` / `lucy_test`；非 `*_test` 后缀、非本机 host 直接抛错，因此绕过 `pnpm test:e2e` 直接跑 vitest 也拦得住）。`test:e2e` 会先执行 `test/support/prepare-e2e-db.ts`：重建测试库 → `runMigrations()` → **验一次 `migrate → revert → migrate` 往返**；`test/support/require-e2e-db.ts` 作为 `setupFiles` 再做一次只读体检，直接跑 vitest 时会明确提示先跑 prepare。库名不能写在各 spec 顶部——ESM 提升会让赋值晚于 `ConfigModule` 读取 `.env` 并快照的时刻（实测会打到开发库）。
+- **e2e 跑在独立测试库上**：连接参数唯一定义在 `test/support/e2e-db-config.ts`（`E2E_DB_*`，缺省 `127.0.0.1:5432` / `lucy_test`；非 `*_test` 后缀、非本机 host 直接抛错，因此绕过 `pnpm --filter @lucy/backend test:e2e`、直接跑 vitest 也拦得住）。`test:e2e` 会先执行 `test/support/prepare-e2e-db.ts`：重建测试库 → `runMigrations()` → **验一次 `migrate → revert → migrate` 往返**；`test/support/require-e2e-db.ts` 作为 `setupFiles` 再做一次只读体检，直接跑 vitest 时会明确提示先跑 prepare。库名不能写在各 spec 顶部——ESM 提升会让赋值晚于 `ConfigModule` 读取 `.env` 并快照的时刻（实测会打到开发库）。
 
 #### Redis（Docker + RedisBloom）
 
@@ -329,7 +329,7 @@ electron-vite v6 三段构建：`main`/`preload` 在 `apps/desktop/src`，`rende
 
 ### packages/redis（@coool/redis-nest）
 
-自研 NestJS Redis 集成模块，基于 `ioredis`：连接管理（`forRoot`/`forRootAsync` 支持 standalone/sentinel/cluster）、统一 DI（`RedisService`，`global: true`）、统一异常（ioredis 错误包装为 `RedisException` 带稳定错误码）、序列化（默认 JSON，`setJson`/`getJson`）、多数据源（`forFeature` 命名客户端 + key 前缀命名空间）、`hashTag`/`pipeline` 工具，及 `RedisService.raw` 逃生舱（暴露底层 client 供 `BF.*`/`eval`）。tsup 构建双格式（`esm` + `cjs`，`dist/index.js` + `dist/index.cjs`），`@nestjs/common`/`@nestjs/core`/`ioredis` 为 peer/dev 依赖。完整文档见 `packages/redis/README.md` 与 `packages/redis/docs/`（VitePress，`pnpm docs:dev` 预览），含真实 Redis 集成测试。改动后 typecheck 可直接读 `src` 免构建；**运行/构建**后端验证前先 build。
+自研 NestJS Redis 集成模块，基于 `ioredis`：连接管理（`forRoot`/`forRootAsync` 支持 standalone/sentinel/cluster）、统一 DI（`RedisService`，`global: true`）、统一异常（ioredis 错误包装为 `RedisException` 带稳定错误码）、序列化（默认 JSON，`setJson`/`getJson`）、多数据源（`forFeature` 命名客户端 + key 前缀命名空间）、`hashTag`/`pipeline` 工具，及 `RedisService.raw` 逃生舱（暴露底层 client 供 `BF.*`/`eval`）。tsup 构建双格式（`esm` + `cjs`，`dist/index.js` + `dist/index.cjs`），`@nestjs/common`/`@nestjs/core`/`ioredis` 为 peer/dev 依赖。完整文档见 `packages/redis/README.md` 与 `packages/redis/docs/`（VitePress，`pnpm --filter @coool/redis-nest docs:dev` 预览；file-nest、react-view-state 同样有 `docs:dev`/`docs:build`），含真实 Redis 集成测试。改动后 typecheck 可直接读 `src` 免构建；**运行/构建**后端验证前先 build。
 
 ### 数据流
 
