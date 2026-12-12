@@ -5,12 +5,18 @@ import type {
   ModelProviderProtocol,
   ModelProviderType,
   ModelProviderVendor,
+  OllamaModel,
 } from '@/api/types';
 import {
   BLOCKED_BASE_URL_MESSAGE,
   classifyBaseUrlHost,
   PRIVATE_BASE_URL_MESSAGE,
 } from '@/components/model-provider/base-url-guard.ts';
+import { ContextLengthField } from '@/components/model-provider/context-length-field.tsx';
+import {
+  fromContextLengthK,
+  toContextLengthK,
+} from '@/components/model-provider/context-length.ts';
 import {
   MODEL_TYPE_OPTIONS,
   PROTOCOL_OPTIONS,
@@ -20,26 +26,28 @@ import {
 } from '@/components/model-provider/model-provider-labels.ts';
 import {
   useCreateModelProvider,
+  useOllamaModels,
   useUpdateModelProvider,
 } from '@/hooks/use-model-provider';
+import { ReloadOutlined } from '@ant-design/icons';
 import {
   MODEL_API_KEY_MAX_LENGTH,
   MODEL_BASE_URL_MAX_LENGTH,
-  MODEL_CONTEXT_LENGTH_MAX,
-  MODEL_CONTEXT_LENGTH_MIN,
   MODEL_PROVIDER_NAME_MAX_LENGTH,
 } from '@lucy/shared';
+import { useDebounce } from 'ahooks';
 import {
   App,
+  AutoComplete,
   Button,
   Drawer,
   Form,
   Input,
-  InputNumber,
   Segmented,
   Select,
+  Tooltip,
 } from 'antd';
-import type { FC } from 'react';
+import { useMemo, useState, type FC } from 'react';
 
 type ModelProviderFormDrawerProps = {
   open: boolean;
@@ -58,6 +66,52 @@ type FormValues = {
   protocol: ModelProviderProtocol;
   contextLength: number;
 };
+
+/** 表单里的地址是否已经成形到可以外呼（避免每敲一个字符都发请求） */
+const isHttpUrl = (value: unknown): value is string =>
+  typeof value === 'string' && /^https?:\/\/\S+$/.test(value.trim());
+
+/** 模型类型 ↔ Ollama capability：嵌入模型与对话模型不能互相顶替 */
+function capabilityOf(type: ModelProviderType): string {
+  return type === 'text-embedding' ? 'embedding' : 'completion';
+}
+
+/**
+ * 本机模型 → 下拉选项。
+ *
+ * 按当前「模型类型」过滤；老版本 Ollama 不报 capabilities，此时不过滤——
+ * 宁可多列，也不要给出一个空列表让用户以为没有模型。
+ */
+function ollamaOptions(models: OllamaModel[], type: ModelProviderType) {
+  const wanted = capabilityOf(type);
+  return models
+    .filter(
+      (m) => m.capabilities.length === 0 || m.capabilities.includes(wanted),
+    )
+    .map((m) => ({
+      value: m.name,
+      label: (
+        <div className="flex items-center justify-between gap-3">
+          <span>{m.name}</span>
+          <span className="text-xs text-gray-400">
+            {[m.parameterSize, m.quantizationLevel].filter(Boolean).join(' · ')}
+          </span>
+        </div>
+      ),
+    }));
+}
+
+/** 本机模型下拉的空态文案：区分「地址没填好 / 查询中 / 查失败 / 真没有匹配」 */
+function ollamaNoOptionsText(
+  lookupUrl: string | undefined,
+  isFetching: boolean,
+  isError: boolean,
+): string {
+  if (!lookupUrl) return '先填好 API Base URL 再查询本机模型';
+  if (isFetching) return '查询中…';
+  if (isError) return '未取到本机模型，可手动输入';
+  return '本机没有该类型可用的模型';
+}
 
 /**
  * 单例模型表单抽屉：创建/编辑共用一套 Form 与 mutation。
@@ -84,12 +138,60 @@ export const ModelProviderFormDrawer: FC<ModelProviderFormDrawerProps> = ({
   const showProtocol = type === 'llm' && vendor === 'openai';
   // ollama 通常免鉴权，Key 选填；其余供应商必填
   const apiKeyRequired = vendor !== 'ollama';
+  // 本机模型目录是**懒加载**的：不打开发下拉就不外呼，改地址也不会消耗限流配额。
+  // 地址仍要防抖 400ms——点开下拉的瞬间地址可能正改到一半。
+  const [modelsOpen, setModelsOpen] = useState(false);
+  const baseUrlValue = Form.useWatch('baseUrl', form);
+  const debouncedBaseUrl = useDebounce(baseUrlValue, { wait: 400 });
+  const lookupUrl =
+    vendor === 'ollama' && isHttpUrl(debouncedBaseUrl)
+      ? debouncedBaseUrl.trim()
+      : undefined;
+  const ollamaCatalog = useOllamaModels(modelsOpen ? lookupUrl : undefined);
+
+  // 手填/改完地址后不必关掉下拉再打开：点后缀图标强制重查一次
+  const reloadOllama =
+    vendor === 'ollama' ? (
+      <Tooltip
+        title={
+          ollamaCatalog.isError
+            ? '重新查询本机模型（上次失败，也可手动输入）'
+            : '重新查询本机模型'
+        }
+      >
+        <ReloadOutlined
+          aria-label="重新查询本机模型"
+          role="button"
+          spin={ollamaCatalog.isFetching}
+          className="cursor-pointer text-gray-400 hover:text-[#45b7d1]"
+          onClick={() => {
+            if (lookupUrl) void ollamaCatalog.refetch();
+          }}
+        />
+      </Tooltip>
+    ) : undefined;
+  const modelOptions = useMemo(
+    () => ollamaOptions(ollamaCatalog.data?.models ?? [], type),
+    [ollamaCatalog.data, type],
+  );
+
+  /** 选中本机模型：顺带回填 Ollama 自报的上下文长度（换算成 k；用户仍可改） */
+  const handleModelSelect = (value: string) => {
+    const hit = ollamaCatalog.data?.models.find((m) => m.name === value);
+    if (!hit || hit.contextLength <= 0) return;
+    form.setFieldValue('contextLength', toContextLengthK(hit.contextLength));
+    // setFieldValue 不校验：补一次，否则字段会在有值的情况下留着红色的必填报错
+    void form.validateFields(['contextLength']).catch(() => undefined);
+  };
 
   /** 切换供应商时回填默认 Base URL（用户已手填其它值则不覆盖） */
   const handleVendorChange = (next: ModelProviderVendor) => {
     const current = form.getFieldValue('baseUrl') as string | undefined;
     if (!current || VENDOR_DEFAULT_BASE_URLS.has(current)) {
       form.setFieldValue('baseUrl', VENDOR_DEFAULT_BASE_URL[next]);
+      // setFieldValue 不触发校验：不补这一次，之前残留的必填报错会一直挂在有值的字段上，
+      // 新地址的私网/回环提示也不会出现。hard error 由 antd 自己展示，这里吞掉 rejection。
+      void form.validateFields(['baseUrl']).catch(() => undefined);
     }
   };
 
@@ -109,7 +211,8 @@ export const ModelProviderFormDrawer: FC<ModelProviderFormDrawerProps> = ({
       type: values.type,
       vendor: values.vendor,
       baseUrl: values.baseUrl.trim(),
-      contextLength: values.contextLength,
+      // 表单以 k 录入，接口/数据库要 token 数
+      contextLength: fromContextLengthK(values.contextLength),
       ...(sendProtocol ? { protocol: values.protocol } : {}),
     };
     try {
@@ -171,7 +274,8 @@ export const ModelProviderFormDrawer: FC<ModelProviderFormDrawerProps> = ({
           type: model?.type ?? 'llm',
           baseUrl: model?.baseUrl ?? '',
           protocol: model?.protocol ?? 'chat-completions',
-          contextLength: model?.contextLength ?? 32768,
+          // 默认 32k（= 32000 token）：与 UI 的整数 k 同口径
+          contextLength: toContextLengthK(model?.contextLength ?? 32_000),
         }}
       >
         <Form.Item
@@ -181,10 +285,30 @@ export const ModelProviderFormDrawer: FC<ModelProviderFormDrawerProps> = ({
             { required: true, whitespace: true, message: '请输入模型名称' },
           ]}
         >
-          <Input
-            maxLength={MODEL_PROVIDER_NAME_MAX_LENGTH}
-            placeholder="如 gpt-4o-mini"
-          />
+          <AutoComplete
+            options={modelOptions}
+            placeholder={
+              vendor === 'ollama'
+                ? '选择本机模型，或直接输入模型名'
+                : '如 gpt-4o-mini'
+            }
+            onSelect={handleModelSelect}
+            onOpenChange={setModelsOpen}
+            notFoundContent={
+              vendor === 'ollama'
+                ? ollamaNoOptionsText(
+                    lookupUrl,
+                    ollamaCatalog.isFetching,
+                    ollamaCatalog.isError,
+                  )
+                : undefined
+            }
+          >
+            <Input
+              maxLength={MODEL_PROVIDER_NAME_MAX_LENGTH}
+              suffix={reloadOllama}
+            />
+          </AutoComplete>
         </Form.Item>
         <Form.Item
           name="vendor"
@@ -220,8 +344,8 @@ export const ModelProviderFormDrawer: FC<ModelProviderFormDrawerProps> = ({
         <Form.Item
           name="baseUrl"
           label="API Base URL"
-          // vendor 变化会回填默认 Base URL，重新校验以立即反映新地址的提示
-          dependencies={['vendor']}
+          // 不给 dependencies={['vendor']}：antd 的依赖校验用的是回填**之前**的值，会留下
+          // 一条永不清除的必填报错；回填后的校验由 handleVendorChange 显式发起。
           rules={[
             {
               required: true,
@@ -267,15 +391,10 @@ export const ModelProviderFormDrawer: FC<ModelProviderFormDrawerProps> = ({
         ) : null}
         <Form.Item
           name="contextLength"
-          label="模型上下文长度（token）"
+          label="模型上下文长度（k）"
           rules={[{ required: true, message: '请输入上下文长度' }]}
         >
-          <InputNumber
-            min={MODEL_CONTEXT_LENGTH_MIN}
-            max={MODEL_CONTEXT_LENGTH_MAX}
-            className="w-full"
-            placeholder="如 128000"
-          />
+          <ContextLengthField />
         </Form.Item>
       </Form>
     </Drawer>

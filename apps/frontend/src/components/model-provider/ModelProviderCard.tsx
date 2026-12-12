@@ -5,6 +5,7 @@ import {
   DeleteOutlined,
   EditOutlined,
 } from '@/components/icons.tsx';
+import { formatContextLengthK } from '@/components/model-provider/context-length.ts';
 import {
   MODEL_TYPE_COLOR,
   MODEL_TYPE_LABEL,
@@ -102,7 +103,7 @@ export const ModelProviderCard = ({
 
         <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-400">
           {isLlm ? <span>{PROTOCOL_LABEL[model.protocol]}</span> : null}
-          <span>上下文 {model.contextLength.toLocaleString()} tokens</span>
+          <span>上下文 {formatContextLengthK(model.contextLength)}</span>
         </div>
 
         <div className="truncate text-xs text-gray-400" title="API Key（脱敏）">

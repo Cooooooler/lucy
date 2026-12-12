@@ -4,6 +4,7 @@ import type {
   CreateModelProviderRequest,
   ModelProvider,
   ModelProviderDefaults,
+  OllamaModelList,
   TestConnectionResult,
   UpdateModelProviderDefaultsRequest,
   UpdateModelProviderRequest,
@@ -48,6 +49,13 @@ export function updateModelProviderDefaultsApi(
 ) {
   return http
     .put<ModelProviderDefaults>('model-providers/defaults', input)
+    .json();
+}
+
+// 本机 Ollama 模型目录：地址尚未保存时由查询参数传入（后端代查 /api/tags）
+export function listOllamaModelsApi(baseUrl: string) {
+  return http
+    .get<OllamaModelList>('model-providers/ollama-models', { baseUrl })
     .json();
 }
 

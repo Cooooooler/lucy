@@ -37,7 +37,7 @@ describe('模型供应商 UI', () => {
           screen.getByText('https://api.openai.com/v1'),
         ).toBeInTheDocument();
         expect(screen.getByText('Chat Completions')).toBeInTheDocument();
-        expect(screen.getByText('上下文 128,000 tokens')).toBeInTheDocument();
+        expect(screen.getByText('上下文 128k')).toBeInTheDocument();
         expect(screen.getByText('••••••abcd')).toBeInTheDocument();
       });
 

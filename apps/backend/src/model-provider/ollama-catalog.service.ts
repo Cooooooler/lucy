@@ -1,0 +1,169 @@
+import {
+  BadGatewayException,
+  BadRequestException,
+  HttpException,
+  Inject,
+  Injectable,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { AppLogger } from '../common/app-logger.service.js';
+import { BaseUrlGuardError } from '../common/base-url-blocked.error.js';
+import {
+  assertBaseUrlHostAllowed,
+  type BaseUrlPolicy,
+} from '../common/base-url-guard.js';
+import { toLoggableError } from '../common/error-format.js';
+import { OUTBOUND_FETCH_PUBLIC_ONLY } from '../common/guarded-fetch.service.js';
+import { OUTBOUND_USER_BASE_URL_POLICY } from '../common/outbound-allowlist.js';
+import type {
+  OllamaModelItemDto,
+  OllamaModelListDto,
+} from './dto/ollama-model-list.dto.js';
+
+/** 探活超时缺省值：与连接测试同一口径（取自 MODEL_TEST_TIMEOUT_MS） */
+const DEFAULT_TIMEOUT_MS = 15000;
+
+/**
+ * 本机 Ollama 模型目录：代表单查 `GET {baseUrl}/api/tags`，省掉手打模型名。
+ *
+ * 为什么由后端代查：浏览器直连 `http://localhost:11434` 会被 Ollama 的
+ * OLLAMA_ORIGINS（CORS）拦下，且外呼必须走 SSRF 守卫。这里复用保存/连接期同一套
+ * 地址策略（`OUTBOUND_USER_BASE_URL_POLICY`）与同一个只许公网/白名单的连接池，
+ * 不会因为多一条读接口就多出一条绕过守卫的外呼路径。
+ *
+ * 只有 ollama 有这个能力：其他供应商没有「本机列表」语义，故不抽象成通用目录。
+ */
+@Injectable()
+export class OllamaCatalogService {
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(
+    @Inject(OUTBOUND_FETCH_PUBLIC_ONLY) publicOnlyFetch: typeof fetch,
+    @Inject(OUTBOUND_USER_BASE_URL_POLICY)
+    private readonly baseUrlPolicy: BaseUrlPolicy,
+    private readonly config: ConfigService,
+    private readonly logger: AppLogger,
+  ) {
+    this.fetchImpl = publicOnlyFetch;
+  }
+
+  /**
+   * 列出该地址上的可用模型。
+   *
+   * @throws BadRequestException 地址非法或主机未被服务端放行（与保存期同一文案）
+   * @throws BadGatewayException 不可达、非 2xx 或应答不是 Ollama 的模型列表
+   */
+  async list(baseUrl: string): Promise<OllamaModelListDto> {
+    try {
+      assertBaseUrlHostAllowed(baseUrl, this.baseUrlPolicy);
+    } catch (error) {
+      if (error instanceof BaseUrlGuardError) {
+        throw new BadRequestException(error.message);
+      }
+      throw error;
+    }
+
+    const endpoint = tagsEndpoint(baseUrl);
+    const timeoutMs = Number(
+      this.config.get('MODEL_TEST_TIMEOUT_MS', DEFAULT_TIMEOUT_MS),
+    );
+    try {
+      const res = await this.fetchImpl(endpoint, {
+        signal: AbortSignal.timeout(
+          Number.isInteger(timeoutMs) && timeoutMs > 0
+            ? timeoutMs
+            : DEFAULT_TIMEOUT_MS,
+        ),
+        headers: { accept: 'application/json' },
+      });
+      if (!res.ok) {
+        throw new BadGatewayException(
+          `该地址未返回模型列表（HTTP ${res.status}），请确认是 Ollama 地址`,
+        );
+      }
+      const payload = (await res.json()) as { models?: unknown };
+      return { models: mapModels(payload?.models) };
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      // 连接期守卫的拒绝（解析出的私网地址等）与保存期同文案
+      const blocked = blockedFromCause(error);
+      if (blocked) throw new BadRequestException(blocked);
+      this.logger.warnWith(
+        { err: toLoggableError(error), baseUrl },
+        'ollama model list failed',
+        OllamaCatalogService.name,
+      );
+      throw new BadGatewayException('无法连接该地址的 Ollama 服务，请检查地址');
+    }
+  }
+}
+
+/**
+ * `{baseUrl}/api/tags`：保留可能存在的路径前缀（反代把 Ollama 挂在
+ * `http://host/ollama` 时，拼出来是 `/ollama/api/tags`），丢掉查询串与 hash。
+ */
+export function tagsEndpoint(baseUrl: string): string {
+  const url = new URL(baseUrl);
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}/api/tags`;
+  url.search = '';
+  url.hash = '';
+  return url.toString();
+}
+
+/** 沿 cause 链找守卫抛出的可执行文案（SDK/undici 会包一层） */
+function blockedFromCause(error: unknown): string | null {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current; depth += 1) {
+    if (current instanceof BaseUrlGuardError) return current.message;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return null;
+}
+
+function asText(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+/**
+ * /api/tags → 契约：老版本 Ollama 没有 details/capabilities，逐字段容错；
+ * 连 name 都取不到的条目直接丢弃（无法用于回填）。
+ */
+function mapModels(raw: unknown): OllamaModelItemDto[] {
+  if (!Array.isArray(raw)) return [];
+  const models: OllamaModelItemDto[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as {
+      name?: unknown;
+      model?: unknown;
+      details?: unknown;
+      capabilities?: unknown;
+    };
+    const name = asText(item.name) ?? asText(item.model);
+    if (!name) continue;
+    const details =
+      item.details && typeof item.details === 'object'
+        ? (item.details as Record<string, unknown>)
+        : {};
+    const rawContext = details.context_length;
+    const contextLength =
+      typeof rawContext === 'number' &&
+      Number.isFinite(rawContext) &&
+      rawContext > 0
+        ? Math.floor(rawContext)
+        : 0;
+    const capabilities = Array.isArray(item.capabilities)
+      ? item.capabilities.filter(
+          (cap): cap is string => typeof cap === 'string' && cap.length > 0,
+        )
+      : [];
+    models.push({
+      name,
+      parameterSize: asText(details.parameter_size),
+      quantizationLevel: asText(details.quantization_level),
+      contextLength,
+      capabilities,
+    });
+  }
+  return models;
+}

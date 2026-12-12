@@ -12,6 +12,7 @@ import { ModelConnectionService } from './model-connection.service.js';
 import { ModelProviderDefaultsService } from './model-provider-defaults.service.js';
 import { ModelProviderController } from './model-provider.controller.js';
 import { ModelProviderService } from './model-provider.service.js';
+import { OllamaCatalogService } from './ollama-catalog.service.js';
 
 @Module({
   imports: [
@@ -32,6 +33,7 @@ import { ModelProviderService } from './model-provider.service.js';
     ApiKeyCipher,
     ModelClientFactory,
     ModelConnectionService,
+    OllamaCatalogService,
   ],
   // 导出给 AI 对话复用：工厂按属主配置构造对话客户端，服务提供属主/类型受限的模型解析
   exports: [ModelClientFactory, ModelProviderService],

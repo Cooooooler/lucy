@@ -66,6 +66,14 @@ vi.mock('@/hooks/use-model-provider', () => ({
   useModelProviderDefaults: vi.fn(),
   useModelProvidersByType: vi.fn(),
   useUpdateModelProviderDefaults: vi.fn(() => mutationMocks.updateDefaults),
+  // 抽屉里的本机模型下拉：本 spec 不测它，给一份「未查询」的空态即可
+  useOllamaModels: vi.fn(() => ({
+    data: undefined,
+    isFetching: false,
+    isError: false,
+    isLoading: false,
+    refetch: vi.fn(),
+  })),
 }));
 
 /**

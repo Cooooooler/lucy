@@ -4,6 +4,7 @@ import {
   getModelProviderApi,
   getModelProviderDefaultsApi,
   listModelProvidersApi,
+  listOllamaModelsApi,
   testModelProviderConnectionApi,
   updateModelProviderApi,
   updateModelProviderDefaultsApi,
@@ -52,6 +53,9 @@ export const modelProviderKeys = {
     [...modelProviderKeys.listAll(), query] as const,
   /** 默认模型设置（每种类型一条） */
   defaults: () => [...modelProviderKeys.all, 'defaults'] as const,
+  /** 本机 Ollama 模型目录（按 baseUrl 分键：换地址就是另一份目录） */
+  ollamaModels: (baseUrl: string) =>
+    [...modelProviderKeys.all, 'ollama-models', baseUrl] as const,
   item: (id: string) => [...modelProviderKeys.all, id] as const,
 };
 
@@ -258,6 +262,25 @@ export function useUpdateModelProviderDefaults() {
     onSuccess: (data) => {
       queryClient.setQueryData(modelProviderKeys.defaults(), data);
     },
+  });
+}
+
+/** 本机模型目录缓存时长：模型集合变化以「装/删模型」为粒度，不必每次开抽屉都重查 */
+const OLLAMA_MODELS_STALE_TIME = 60_000;
+
+/**
+ * 本机 Ollama 模型目录（表单下拉用）。
+ *
+ * `baseUrl` 为空表示当前不是 ollama 或地址还没填好，此时不发请求；失败不重试——
+ * 地址写错时重试只会拖慢表单，用户可手动输入或点刷新。
+ */
+export function useOllamaModels(baseUrl: string | undefined) {
+  return useQuery({
+    queryKey: modelProviderKeys.ollamaModels(baseUrl ?? ''),
+    queryFn: () => listOllamaModelsApi(baseUrl as string),
+    enabled: Boolean(baseUrl),
+    staleTime: OLLAMA_MODELS_STALE_TIME,
+    retry: false,
   });
 }
 
