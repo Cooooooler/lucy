@@ -3,9 +3,9 @@ import {
   STREAMING_MARKDOWN_COMPONENTS,
 } from '@/components/code-block';
 import {
-  isCoreLanguage,
-  isExtraLanguage,
-  loadExtraLanguages,
+  isLanguageReady,
+  isLazyLanguage,
+  loadLanguage,
 } from '@/components/lib/prism-languages';
 import type { ComponentProps } from '@ant-design/x-markdown';
 import { render, waitFor } from '@testing-library/react';
@@ -19,6 +19,24 @@ import { describe, expect, it } from 'vitest';
  */
 
 const TS_SOURCE = 'const answer: number = 42;';
+
+/** 低频语言表：与 components/lib/prism-languages.ts 的 LAZY_LOADERS 保持一致 */
+const LOADABLE = [
+  'bash',
+  'css',
+  'diff',
+  'docker',
+  'go',
+  'java',
+  'json',
+  'jsx',
+  'markdown',
+  'python',
+  'rust',
+  'scss',
+  'sql',
+  'yaml',
+] as const;
 const PY_SOURCE = ['def add(a, b):', '    return a + b'].join('\n');
 
 /** XMarkdown 注入的 domNode/streamStatus 与本组件无关，这里用最小占位 */
@@ -67,25 +85,36 @@ describe('聊天代码块', () => {
     expect(tokenSpans(container)).toBe(0);
   });
 
-  it('低频语言：语言包懒加载落地后自动补上高亮', async () => {
-    expect(isExtraLanguage('python')).toBe(true);
+  it('低频语言：语言包加载落地后自动补上高亮，重挂也不回退', async () => {
+    expect(isLazyLanguage('python')).toBe(true);
 
-    const { container } = render(
-      <StaticCode {...props('python', PY_SOURCE)} />,
-    );
-
+    const first = render(<StaticCode {...props('python', PY_SOURCE)} />);
     // 首帧是纯文本，语言包到位后重渲染出 token（无需用户操作）
-    await waitFor(() => expect(tokenSpans(container)).toBeGreaterThan(1));
+    await waitFor(() => expect(tokenSpans(first.container)).toBeGreaterThan(1));
+
+    // 重挂（流式态 → 静止态切换就是这条路径）后首帧就该是高亮：
+    // 就绪态派生自模块级注册表，不会随组件卸载归零
+    const second = render(<StaticCode {...props('python', PY_SOURCE)} />);
+    expect(tokenSpans(second.container)).toBeGreaterThan(1);
   });
 
-  it('语言包助手：核心/低频判定与整批加载幂等', async () => {
-    expect(isCoreLanguage('typescript')).toBe(true);
-    expect(isCoreLanguage('python')).toBe(false);
-    expect(isExtraLanguage('typescript')).toBe(false);
-    expect(isExtraLanguage('fortran')).toBe(false);
+  it('语言包注册表：核心语言已就绪，低频语言按需加载且幂等', async () => {
+    expect(isLanguageReady('typescript')).toBe(true);
+    expect(isLanguageReady('javascript')).toBe(true);
+    expect(isLanguageReady('fortran')).toBe(false);
+    expect(isLazyLanguage('typescript')).toBe(false);
+    expect(isLazyLanguage('fortran')).toBe(false);
 
-    // 整批只导入一次：重复调用拿到同一个 Promise
-    expect(loadExtraLanguages()).toBe(loadExtraLanguages());
-    await loadExtraLanguages();
+    // 同一语言只导入一次：拿到同一个 Promise；未收录的语言直接返回 false
+    expect(loadLanguage('python')).toBe(loadLanguage('python'));
+    await expect(loadLanguage('python')).resolves.toBe(true);
+    expect(isLanguageReady('python')).toBe(true);
+    await expect(loadLanguage('fortran')).resolves.toBe(false);
+
+    // 加载器表里每一条路径都要真能解析（写错路径只会在用户看到该语言时才暴露）
+    const rest = LOADABLE.filter((name) => name !== 'python');
+    const results = await Promise.all(rest.map((name) => loadLanguage(name)));
+    expect(results).toEqual(rest.map(() => true));
+    expect(rest.every((name) => isLanguageReady(name))).toBe(true);
   });
 });

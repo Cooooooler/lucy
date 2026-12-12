@@ -1,11 +1,17 @@
 import {
-  isCoreLanguage,
-  isExtraLanguage,
-  loadExtraLanguages,
+  isLanguageReady,
+  isLazyLanguage,
+  loadLanguage,
+  subscribeLanguages,
 } from '@/components/lib/prism-languages';
 import { Actions } from '@ant-design/x';
 import type { ComponentProps } from '@ant-design/x-markdown';
-import { type CSSProperties, type FC, useEffect, useState } from 'react';
+import {
+  type CSSProperties,
+  type FC,
+  useEffect,
+  useSyncExternalStore,
+} from 'react';
 import SyntaxHighlighter from 'react-syntax-highlighter/dist/esm/prism-light.js';
 
 /**
@@ -125,31 +131,26 @@ export const CodeBlock: FC<CodeBlockProps> = ({
     lang || LANGUAGE_CLASS.exec(className ?? '')?.[1],
   );
 
-  // 低频语言首次出现时才整批懒加载语言包（见 components/lib/prism-languages.ts），
-  // 落地后重渲染一次把高亮补上；高频语言已静态注册，这里直接是高亮态。
-  const [extraReady, setExtraReady] = useState(false);
-  const needsExtra =
-    highlight &&
-    !extraReady &&
-    isExtraLanguage(language) &&
-    !isCoreLanguage(language);
+  // 就绪态从模块级注册表派生（不是组件 state）：流式态与静止态切换会让 CodeBlock 重挂，
+  // 用 state 记会让已注册的语言先回退成纯文本一帧、还会丢掉横向滚动位置。
+  const languageReady = useSyncExternalStore(subscribeLanguages, () =>
+    isLanguageReady(language),
+  );
+  // 一出现就预取，和「现在要不要分词」解耦：流式期间不分词，但语言包可以先下载好，
+  // 等文本稳定时不必再多等一轮网络往返。
+  const needsLoad = !languageReady && isLazyLanguage(language);
   useEffect(() => {
-    if (!needsExtra) return;
-    let alive = true;
-    void loadExtraLanguages().then(() => {
-      if (alive) setExtraReady(true);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [needsExtra]);
+    if (!needsLoad) return;
+    // 失败时不置就绪：继续渲染纯文本，下次渲染还会重试
+    void loadLanguage(language);
+  }, [needsLoad, language]);
 
   if (!block || !code) {
     return <code className={className}>{children}</code>;
   }
   // 行尾那个换行是 fenced code 自带的分隔符，渲染时会多出一行空白
   const source = code.replace(/\n$/, '');
-  const highlighted = highlight && language && !needsExtra;
+  const highlighted = highlight && languageReady;
 
   return (
     // 气泡底色也是灰的，加一道极浅描边 + 圆角把代码块和正文分开

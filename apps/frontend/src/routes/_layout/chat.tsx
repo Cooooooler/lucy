@@ -207,10 +207,12 @@ const MessageBody: FC<{
   const deferredThinking = useDeferredValue(thinking);
   // 思考进行中 = 还在流式且尚未产出回答（用原始值判断，避免 defer 造成状态滞后）
   const thinkingActive = Boolean(thinking) && Boolean(streaming) && !content;
-  // 流式期间代码块只渲染纯文本：每条 delta 都重新分词是长代码块卡顿的主因
-  const components = streaming
-    ? STREAMING_MARKDOWN_COMPONENTS
-    : MARKDOWN_COMPONENTS;
+  // 流式期间代码块只渲染纯文本：每条 delta 都重新分词是长代码块卡顿的主因。
+  // 切换时机要等 deferred 值追平——否则会先用上一帧的旧内容分词一次、再用最终内容分词一次。
+  const settled = !streaming && deferredContent === content;
+  const components = settled
+    ? MARKDOWN_COMPONENTS
+    : STREAMING_MARKDOWN_COMPONENTS;
   return (
     <div className={'flex flex-col gap-2'}>
       {thinking ? (

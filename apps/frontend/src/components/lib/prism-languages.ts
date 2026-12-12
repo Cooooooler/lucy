@@ -12,53 +12,89 @@ const CORE_LANGUAGES: Record<string, unknown> = {
   typescript,
 };
 
-/** 低频语言名（与代码块别名表归一化后的值一致）：首次出现时整批懒加载 */
-const EXTRA_LANGUAGE_NAMES = new Set([
-  'bash',
-  'css',
-  'diff',
-  'docker',
-  'go',
-  'java',
-  'json',
-  'jsx',
-  'markdown',
-  'python',
-  'rust',
-  'scss',
-  'sql',
-  'yaml',
-]);
+/**
+ * 低频语言：一语言一个加载器。路径写成静态字面量，Vite 才能各切一个 chunk —— 拼路径
+ * （`languages/prism/${lang}`）既不可静态分析，也正是 `@ant-design/x` CodeHighlighter 报
+ * "Failed to resolve module specifier" 的原因。
+ */
+const LAZY_LOADERS: Record<string, () => Promise<{ default: unknown }>> = {
+  bash: () =>
+    import('react-syntax-highlighter/dist/esm/languages/prism/bash.js'),
+  css: () => import('react-syntax-highlighter/dist/esm/languages/prism/css.js'),
+  diff: () =>
+    import('react-syntax-highlighter/dist/esm/languages/prism/diff.js'),
+  docker: () =>
+    import('react-syntax-highlighter/dist/esm/languages/prism/docker.js'),
+  go: () => import('react-syntax-highlighter/dist/esm/languages/prism/go.js'),
+  java: () =>
+    import('react-syntax-highlighter/dist/esm/languages/prism/java.js'),
+  json: () =>
+    import('react-syntax-highlighter/dist/esm/languages/prism/json.js'),
+  jsx: () => import('react-syntax-highlighter/dist/esm/languages/prism/jsx.js'),
+  markdown: () =>
+    import('react-syntax-highlighter/dist/esm/languages/prism/markdown.js'),
+  python: () =>
+    import('react-syntax-highlighter/dist/esm/languages/prism/python.js'),
+  rust: () =>
+    import('react-syntax-highlighter/dist/esm/languages/prism/rust.js'),
+  scss: () =>
+    import('react-syntax-highlighter/dist/esm/languages/prism/scss.js'),
+  sql: () => import('react-syntax-highlighter/dist/esm/languages/prism/sql.js'),
+  yaml: () =>
+    import('react-syntax-highlighter/dist/esm/languages/prism/yaml.js'),
+};
+
+/** 已注册（可分词）的语言；低频语言加载成功后加入 */
+const ready = new Set(Object.keys(CORE_LANGUAGES));
+/** 在途/已完成的加载任务，同一语言只导入一次 */
+const loading = new Map<string, Promise<boolean>>();
+const listeners = new Set<() => void>();
 
 for (const [name, language] of Object.entries(CORE_LANGUAGES)) {
   SyntaxHighlighter.registerLanguage(name, language);
 }
 
-let extraLoading: Promise<void> | undefined;
-
-/** 该语言是否已经静态注册（高频语言），不需要走懒加载 */
-export function isCoreLanguage(language: string): boolean {
-  return language in CORE_LANGUAGES;
+/** 供 useSyncExternalStore 订阅：语言注册表变化（低频语言加载完成）时通知 */
+export function subscribeLanguages(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
-/** 该语言是否属于低频批次（未注册的语言不该白等一次动态导入） */
-export function isExtraLanguage(language: string): boolean {
-  return EXTRA_LANGUAGE_NAMES.has(language);
+/** 该语言现在分词得出来吗（未注册的语言由调用方渲染成纯文本） */
+export function isLanguageReady(language: string): boolean {
+  return ready.has(language);
+}
+
+/** 该语言是否值得等一次按需加载（未收录的语言不该白等一次网络往返） */
+export function isLazyLanguage(language: string): boolean {
+  return language in LAZY_LOADERS;
 }
 
 /**
- * 首次遇到低频语言时整批加载语言包。整批只导入一次（模块级 Promise 去重）；
- * 失败时清掉缓存，让下一次渲染还能重试。
+ * 按需加载一个低频语言包。成功返回 true 并通知订阅者重渲染；失败返回 false 且不标记就绪，
+ * 于是调用方继续渲染纯文本，下次渲染还会重试。
  */
-export function loadExtraLanguages(): Promise<void> {
-  extraLoading ??= import('./prism-extra-languages.js')
-    .then(({ PRISM_EXTRA_LANGUAGES }) => {
-      for (const [name, language] of Object.entries(PRISM_EXTRA_LANGUAGES)) {
-        SyntaxHighlighter.registerLanguage(name, language);
-      }
+export function loadLanguage(language: string): Promise<boolean> {
+  const cached = loading.get(language);
+  if (cached) return cached;
+
+  const loader = LAZY_LOADERS[language];
+  if (!loader) return Promise.resolve(false);
+
+  const task = loader()
+    .then((module) => {
+      SyntaxHighlighter.registerLanguage(language, module.default);
+      ready.add(language);
+      for (const listener of listeners) listener();
+      return true;
     })
     .catch(() => {
-      extraLoading = undefined;
+      loading.delete(language);
+      return false;
     });
-  return extraLoading;
+
+  loading.set(language, task);
+  return task;
 }
