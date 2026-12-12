@@ -142,7 +142,17 @@ export function loggerModuleOptions(config: ConfigService): Params {
       genReqId,
       // 白名单化 err 序列化（见 serializeErrorForLog）：默认序列化器会展开错误上
       // 全部可枚举属性，把 TypeORM 的 SQL / 绑定参数（含用户内容）与 SDK 响应体写进日志
-      serializers: { err: serializeErrorForLog },
+      serializers: {
+        err: serializeErrorForLog,
+        // 默认 req 序列化器记录原始 url（含查询串）：模型 baseUrl 走查询参数时会带着
+        // userinfo / token 落盘。过滤与拦截器已统一只取 pathname（见
+        // all-exceptions.filter），这里同样剥掉查询串，保持「日志里不出现用户填写的地址」
+        req: (req: { id?: unknown; method?: string; url?: string }) => ({
+          id: req.id,
+          method: req.method,
+          url: (req.url ?? '').split('?')[0],
+        }),
+      },
       redact: {
         paths: [
           'req.headers.authorization',

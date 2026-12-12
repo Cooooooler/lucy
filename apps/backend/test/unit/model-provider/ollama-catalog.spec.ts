@@ -28,11 +28,12 @@ describe('OllamaCatalogService', () => {
 
   let service: OllamaCatalogService;
 
-  const okResponse = (body: unknown) => ({
-    ok: true,
-    status: 200,
-    json: () => Promise.resolve(body),
-  });
+  // 用真实 Response：服务端按字节上限流式读取，桩对象拿不到 headers/body.getReader()
+  const okResponse = (body: unknown) =>
+    new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -136,7 +137,7 @@ describe('OllamaCatalogService', () => {
   });
 
   it('非 2xx 与网络错误都归因为 502，且文案不含主机/栈', async () => {
-    fetchMock.mockResolvedValue({ ok: false, status: 404 });
+    fetchMock.mockResolvedValue(new Response('nope', { status: 404 }));
     const notFound = await service
       .list('http://localhost:11434')
       .catch((error: unknown) => error);
@@ -163,6 +164,40 @@ describe('OllamaCatalogService', () => {
     fetchMock.mockResolvedValue(okResponse({ detail: 'not found' }));
     await expect(service.list('http://localhost:11434')).rejects.toBeInstanceOf(
       BadGatewayException,
+    );
+  });
+
+  it('200 但 body 不是 JSON（反代回了 HTML）同样报「不是 Ollama 模型列表」', async () => {
+    fetchMock.mockResolvedValue(
+      new Response('<!doctype html><title>404</title>', {
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+      }),
+    );
+
+    const error = await service
+      .list('http://localhost:11434')
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(BadGatewayException);
+    expect((error as BadGatewayException).message).toBe(
+      '该地址返回的不是 Ollama 模型列表，请确认是 Ollama 地址',
+    );
+  });
+
+  it('应答体超过上限时直接 502，不把整份 JSON 读进内存', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-length': String(9 * 1024 * 1024) }),
+      body: null,
+    });
+
+    const error = await service
+      .list('http://localhost:11434')
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(BadGatewayException);
+    expect((error as BadGatewayException).message).toBe(
+      '该地址返回的内容过大，请确认是 Ollama 地址',
     );
   });
 

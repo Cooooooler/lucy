@@ -1807,6 +1807,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description 向该地址发起的外呼超时 */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     ModelProviderController_get: {

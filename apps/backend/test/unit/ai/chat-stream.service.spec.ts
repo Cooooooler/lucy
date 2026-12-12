@@ -245,6 +245,8 @@ describe('ChatStreamService', () => {
         status: MessageStatus.Failed,
         errorCode: code,
         errorMessage: message,
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- expect.any 的返回类型是 any
+        createdAt: expect.any(Date),
       }),
     );
   }
@@ -331,6 +333,8 @@ describe('ChatStreamService', () => {
           status: MessageStatus.Failed,
           errorCode: ErrorCode.AI_GENERATE_TIMEOUT,
           errorMessage: '模型调用超时',
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- expect.any 的返回类型是 any
+          createdAt: expect.any(Date),
         }),
       );
     } finally {
@@ -361,6 +365,8 @@ describe('ChatStreamService', () => {
         status: MessageStatus.Failed,
         errorCode: ErrorCode.AI_GENERATE_FAILED,
         errorMessage: '生成失败',
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- expect.any 的返回类型是 any
+        createdAt: expect.any(Date),
       }),
     );
   });
@@ -822,7 +828,12 @@ describe('ChatStreamService', () => {
     // 原始细节不出网；失败了也要有 AI 记录（保持会话里用户消息有对应失败行）
     expect(JSON.stringify(result)).not.toContain('tag 不匹配');
     expect(messageRepo.save).toHaveBeenCalledWith(
-      expect.objectContaining({ status: MessageStatus.Failed }),
+      expect.objectContaining({
+        status: MessageStatus.Failed,
+        // 失败行必须显式带时间戳，才排得在它回答的那条用户消息之后
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- expect.any 的返回类型是 any
+        createdAt: expect.any(Date),
+      }),
     );
   });
 

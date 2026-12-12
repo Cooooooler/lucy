@@ -2,11 +2,7 @@ import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { EntityManager, Repository } from 'typeorm';
 import { AppLogger } from '../common/app-logger.service.js';
-import { BaseUrlGuardError } from '../common/base-url-blocked.error.js';
-import {
-  assertBaseUrlHostAllowed,
-  type BaseUrlPolicy,
-} from '../common/base-url-guard.js';
+import type { BaseUrlPolicy } from '../common/base-url-guard.js';
 import { normalizeHost } from '../common/ip-address.js';
 import { escapeLikePattern } from '../common/like-pattern.js';
 import {
@@ -19,6 +15,7 @@ import {
   type RerankReferencePort,
 } from '../common/ports/rerank-reference.port.js';
 import { ApiKeyCipher } from './api-key-cipher.service.js';
+import { assertUserBaseUrlAllowed } from './assert-user-base-url.js';
 import { CreateModelProviderDto } from './dto/create-model-provider.dto.js';
 import { ModelProviderListQueryDto } from './dto/model-provider-list-query.dto.js';
 import type {
@@ -72,14 +69,7 @@ export class ModelProviderService {
    * 启动时已由 `GuardedFetchService` 留痕）。
    */
   private assertBaseUrlAllowed(baseUrl: string): boolean {
-    try {
-      assertBaseUrlHostAllowed(baseUrl, this.baseUrlPolicy);
-    } catch (error) {
-      if (error instanceof BaseUrlGuardError) {
-        throw new BadRequestException(error.message);
-      }
-      throw error;
-    }
+    assertUserBaseUrlAllowed(baseUrl, this.baseUrlPolicy);
     return isAllowlistedHost(baseUrl, this.baseUrlPolicy.allowedPrivateHosts);
   }
 

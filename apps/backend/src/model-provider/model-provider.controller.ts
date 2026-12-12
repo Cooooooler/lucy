@@ -129,6 +129,7 @@ export class ModelProviderController {
     status: 502,
     description: '地址不可达或返回内容不是 Ollama 的模型列表',
   })
+  @ApiResponse({ status: 504, description: '向该地址发起的外呼超时' })
   listOllamaModels(
     @Query() query: OllamaModelListQueryDto,
   ): Promise<OllamaModelListDto> {

@@ -8,16 +8,13 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AppLogger } from '../common/app-logger.service.js';
-import { BaseUrlGuardError } from '../common/base-url-blocked.error.js';
-import {
-  assertBaseUrlHostAllowed,
-  type BaseUrlPolicy,
-} from '../common/base-url-guard.js';
+import type { BaseUrlPolicy } from '../common/base-url-guard.js';
 import { toLoggableError } from '../common/error-format.js';
 import { OUTBOUND_FETCH_PUBLIC_ONLY } from '../common/guarded-fetch.service.js';
 import { normalizeHost } from '../common/ip-address.js';
 import { OUTBOUND_USER_BASE_URL_POLICY } from '../common/outbound-allowlist.js';
 import { blockedErrorMessage } from '../common/provider-error.js';
+import { assertUserBaseUrlAllowed } from './assert-user-base-url.js';
 import type {
   OllamaModelItemDto,
   OllamaModelListDto,
@@ -25,6 +22,13 @@ import type {
 
 /** 探活超时缺省值：与连接测试同一口径（取自 MODEL_TEST_TIMEOUT_MS） */
 const DEFAULT_TIMEOUT_MS = 15000;
+
+/** 应答体上限：目录只是一份模型清单，8MB 足够；超出即视为地址指错服务（也防内存被打爆） */
+const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+
+const NOT_OLLAMA_MESSAGE =
+  '该地址返回的不是 Ollama 模型列表，请确认是 Ollama 地址';
+const TOO_LARGE_MESSAGE = '该地址返回的内容过大，请确认是 Ollama 地址';
 
 /**
  * 本机 Ollama 模型目录：代表单查 `GET {baseUrl}/api/tags`，省掉手打模型名。
@@ -58,14 +62,7 @@ export class OllamaCatalogService {
    * @throws BadGatewayException 不可达、非 2xx 或应答不是 Ollama 的模型列表
    */
   async list(baseUrl: string): Promise<OllamaModelListDto> {
-    try {
-      assertBaseUrlHostAllowed(baseUrl, this.baseUrlPolicy);
-    } catch (error) {
-      if (error instanceof BaseUrlGuardError) {
-        throw new BadRequestException(error.message);
-      }
-      throw error;
-    }
+    assertUserBaseUrlAllowed(baseUrl, this.baseUrlPolicy);
 
     const endpoint = tagsEndpoint(baseUrl);
     const timeoutMs = Number(
@@ -88,15 +85,9 @@ export class OllamaCatalogService {
           `该地址未返回模型列表（HTTP ${res.status}），请确认是 Ollama 地址`,
         );
       }
-      const payload = (await res.json()) as { models?: unknown } | null;
-      if (!Array.isArray(payload?.models)) {
-        // 200 + 合法 JSON 但不是 Ollama 结构（比如反代回了个 SPA 首页）：
-        // 空列表会让前端显示「本机没有该类型可用的模型」，掩盖地址写错
-        throw new BadGatewayException(
-          '该地址返回的不是 Ollama 模型列表，请确认是 Ollama 地址',
-        );
-      }
-      return { models: mapModels(payload.models) };
+      // 200 + 合法 JSON 但不是 Ollama 结构（反代回了 SPA 首页、错误页）：空列表会让前端
+      // 显示「本机没有可用的模型」，掩盖地址写错，故非 JSON / models 非数组一律报错
+      return { models: mapModels(parseModelList(await readBodyLimited(res))) };
     } catch (error) {
       if (error instanceof HttpException) throw error;
       // 连接期守卫的拒绝（解析出的私网地址等）与保存期同文案
@@ -145,6 +136,47 @@ function loggedHost(baseUrl: string): string | null {
 /** AbortSignal.timeout 的拒绝是 name 为 TimeoutError 的 DOMException */
 function isTimeoutError(error: unknown): boolean {
   return error instanceof Error && error.name === 'TimeoutError';
+}
+
+/**
+ * 按字节上限读响应体：先看 content-length，再在流式读取时累计——
+ * 用户可以把地址指向任何主机，只有时间上界会让对方用一个超大 JSON 打爆共享进程内存。
+ */
+async function readBodyLimited(res: Response): Promise<string> {
+  const declared = Number(res.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) {
+    await res.body?.cancel().catch(() => {});
+    throw new BadGatewayException(TOO_LARGE_MESSAGE);
+  }
+  const reader = res.body?.getReader();
+  if (!reader) return '';
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.byteLength;
+    if (total > MAX_RESPONSE_BYTES) {
+      await reader.cancel().catch(() => {});
+      throw new BadGatewayException(TOO_LARGE_MESSAGE);
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+/** 200 的应答必须是 Ollama 的模型列表：解析失败与结构不符共用一条文案 */
+function parseModelList(raw: string): unknown[] {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    throw new BadGatewayException(NOT_OLLAMA_MESSAGE);
+  }
+  const models = (payload as { models?: unknown } | null)?.models;
+  if (!Array.isArray(models)) throw new BadGatewayException(NOT_OLLAMA_MESSAGE);
+  return models;
 }
 
 function asText(value: unknown): string | null {
