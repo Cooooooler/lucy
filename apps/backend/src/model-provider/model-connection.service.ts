@@ -5,6 +5,7 @@ import type { Repository } from 'typeorm';
 import { AppLogger } from '../common/app-logger.service.js';
 import { toLoggableError } from '../common/error-format.js';
 import { MODEL_CREDENTIAL_MESSAGES } from '../common/messages.js';
+import { resolveModelTestTimeoutMs } from '../common/model-test-timeout.js';
 import {
   blockedErrorMessage,
   providerErrorMessage,
@@ -28,9 +29,6 @@ class ModelTestTimeoutError extends Error {
     this.name = 'ModelTestTimeoutError';
   }
 }
-
-/** 连接测试默认超时（毫秒），可被 `MODEL_TEST_TIMEOUT_MS` 覆盖 */
-const DEFAULT_TIMEOUT_MS = 15000;
 
 /**
  * 模型「连接测试」服务：按配置构造 LangChain 客户端并做一次最小探针调用。
@@ -69,9 +67,7 @@ export class ModelConnectionService {
 
     const startedAt = Date.now();
     const controller = new AbortController();
-    const timeoutMs = Number(
-      this.config.get('MODEL_TEST_TIMEOUT_MS', DEFAULT_TIMEOUT_MS),
-    );
+    const timeoutMs = resolveModelTestTimeoutMs(this.config);
     try {
       const detail = await this.withTimeout(
         this.probe(provider, controller.signal),

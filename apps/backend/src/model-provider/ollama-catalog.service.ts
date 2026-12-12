@@ -12,6 +12,7 @@ import type { BaseUrlPolicy } from '../common/base-url-guard.js';
 import { toLoggableError } from '../common/error-format.js';
 import { OUTBOUND_FETCH_PUBLIC_ONLY } from '../common/guarded-fetch.service.js';
 import { normalizeHost } from '../common/ip-address.js';
+import { resolveModelTestTimeoutMs } from '../common/model-test-timeout.js';
 import { OUTBOUND_USER_BASE_URL_POLICY } from '../common/outbound-allowlist.js';
 import { blockedErrorMessage } from '../common/provider-error.js';
 import { assertUserBaseUrlAllowed } from './assert-user-base-url.js';
@@ -19,9 +20,6 @@ import type {
   OllamaModelItemDto,
   OllamaModelListDto,
 } from './dto/ollama-model-list.dto.js';
-
-/** 探活超时缺省值：与连接测试同一口径（取自 MODEL_TEST_TIMEOUT_MS） */
-const DEFAULT_TIMEOUT_MS = 15000;
 
 /** 应答体上限：目录只是一份模型清单，8MB 足够；超出即视为地址指错服务（也防内存被打爆） */
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
@@ -69,20 +67,15 @@ export class OllamaCatalogService {
    * @throws GatewayTimeoutException 外呼超时（与连接测试「连接超时」同口径）
    * @throws BadGatewayException 不可达、非 2xx 或应答不是 Ollama 的模型列表
    */
-  async list(baseUrl: string): Promise<OllamaModelListDto> {
+  async list(baseUrl: string, ownerId: string): Promise<OllamaModelListDto> {
     assertUserBaseUrlAllowed(baseUrl, this.baseUrlPolicy);
 
     const endpoint = tagsEndpoint(baseUrl);
-    const timeoutMs = Number(
-      this.config.get('MODEL_TEST_TIMEOUT_MS', DEFAULT_TIMEOUT_MS),
-    );
+    // 超时口径与连接测试共用（MODEL_TEST_TIMEOUT_MS + 同一份缺省/合法性解释）
+    const timeoutMs = resolveModelTestTimeoutMs(this.config);
     try {
       const res = await this.fetchImpl(endpoint, {
-        signal: AbortSignal.timeout(
-          Number.isInteger(timeoutMs) && timeoutMs > 0
-            ? timeoutMs
-            : DEFAULT_TIMEOUT_MS,
-        ),
+        signal: AbortSignal.timeout(timeoutMs),
         headers: { accept: 'application/json' },
       });
       if (!res.ok) {
@@ -104,7 +97,13 @@ export class OllamaCatalogService {
       this.logger.warnWith(
         // 只记主机：baseUrl 由用户填写，可能带 userinfo 或查询串凭证，
         // 原始地址不进日志（与 ModelProviderService 的审计口径一致）
-        { err: toLoggableError(error), host: loggedHost(baseUrl) },
+        // ownerId 与保存路径的白名单审计同口径：白名单是全局的，没有这条线索
+        // 无从归因「谁在用这条跳过 SSRF 的外呼」
+        {
+          err: toLoggableError(error),
+          host: loggedHost(baseUrl),
+          ownerId,
+        },
         'ollama model list failed',
         OllamaCatalogService.name,
       );

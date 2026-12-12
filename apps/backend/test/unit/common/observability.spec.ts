@@ -238,6 +238,34 @@ describe('loggerModuleOptions', () => {
     });
   });
 
+  it('req 序列化器剥掉 url 的查询串，且不输出 req.query/req.params', () => {
+    const opts = loggerModuleOptions(cfg({ NODE_ENV: 'production' }));
+    // 默认 pino.stdSerializers.req 在 Express 下会带上 req.query：模型 baseUrl 走查询参数时
+    // 用户填的地址（可能含 userinfo / token）就落在这里，而 redact 认不出字符串内的凭证
+    const serialize = (
+      opts.pinoHttp as { serializers: { req: (r: unknown) => unknown } }
+    ).serializers.req;
+    const req = {
+      id: 'req-1',
+      method: 'GET',
+      url: '/v1/model-providers/ollama-models?baseUrl=http%3A%2F%2Fu%3Ap%40h',
+      query: { baseUrl: 'http://u:p@h?token=abc' },
+      params: {},
+      headers: { authorization: 'Bearer secret' },
+      // pino 从 socket 上取来源地址
+      socket: { remoteAddress: '127.0.0.1', remotePort: 5000 },
+    };
+
+    const serialized = serialize(req) as Record<string, unknown>;
+    expect(serialized.url).toBe('/v1/model-providers/ollama-models');
+    expect(serialized).not.toHaveProperty('query');
+    expect(serialized).not.toHaveProperty('params');
+    // 排查依据（来源 IP / header）仍保留，凭据交给 redact
+    expect(serialized.remoteAddress).toBe('127.0.0.1');
+    expect(serialized).toHaveProperty('headers');
+    expect(JSON.stringify(serialized)).not.toContain('token=abc');
+  });
+
   it('redact 脱敏敏感路径，renameContext 为 context', () => {
     const opts = loggerModuleOptions(cfg({ NODE_ENV: 'production' }));
     expect(opts.pinoHttp).toMatchObject({

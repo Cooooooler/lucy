@@ -131,9 +131,10 @@ export class ModelProviderController {
   })
   @ApiResponse({ status: 504, description: '向该地址发起的外呼超时' })
   listOllamaModels(
+    @CurrentUser() user: CurrentUserPayload,
     @Query() query: OllamaModelListQueryDto,
   ): Promise<OllamaModelListDto> {
-    return this.ollama.list(query.baseUrl);
+    return this.ollama.list(query.baseUrl, user.userId);
   }
 
   @Get(':id')

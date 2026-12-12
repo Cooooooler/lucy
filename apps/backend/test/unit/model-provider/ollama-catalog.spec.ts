@@ -78,7 +78,7 @@ describe('OllamaCatalogService', () => {
       }),
     );
 
-    const result = await service.list('http://localhost:11434');
+    const result = await service.list('http://localhost:11434', 'owner-1');
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe('http://localhost:11434/api/tags');
@@ -110,7 +110,7 @@ describe('OllamaCatalogService', () => {
   it('基址带子路径时保留前缀（反代挂在 /ollama 下）', async () => {
     fetchMock.mockResolvedValue(okResponse({ models: [] }));
 
-    await service.list('http://host:11434/ollama/?token=x#frag');
+    await service.list('http://host:11434/ollama/?token=x#frag', 'owner-1');
 
     expect(fetchMock.mock.calls[0][0]).toBe(
       'http://host:11434/ollama/api/tags',
@@ -130,15 +130,15 @@ describe('OllamaCatalogService', () => {
     }).compile();
     service = moduleRef.get(OllamaCatalogService);
 
-    await expect(service.list('http://localhost:11434')).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
+    await expect(
+      service.list('http://localhost:11434', 'owner-1'),
+    ).rejects.toBeInstanceOf(BadRequestException);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('地址带 userinfo 时 400 且不外呼（undici 不接受带凭据的 URL）', async () => {
     await expect(
-      service.list('http://user:pass@localhost:11434'),
+      service.list('http://user:pass@localhost:11434', 'owner-1'),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -153,7 +153,7 @@ describe('OllamaCatalogService', () => {
     );
 
     const error = await service
-      .list('http://localhost:11434')
+      .list('http://localhost:11434', 'owner-1')
       .catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(BadGatewayException);
     expect((error as BadGatewayException).message).toBe(
@@ -164,7 +164,7 @@ describe('OllamaCatalogService', () => {
   it('非 2xx 与网络错误都归因为 502，且文案不含主机/栈', async () => {
     fetchMock.mockResolvedValue(new Response('nope', { status: 404 }));
     const notFound = await service
-      .list('http://localhost:11434')
+      .list('http://localhost:11434', 'owner-1')
       .catch((error: unknown) => error);
     expect(notFound).toBeInstanceOf(BadGatewayException);
     expect((notFound as BadGatewayException).message).toBe(
@@ -175,7 +175,7 @@ describe('OllamaCatalogService', () => {
       new Error('fetch failed: ECONNREFUSED 127.0.0.1'),
     );
     const offline = await service
-      .list('http://localhost:11434')
+      .list('http://localhost:11434', 'owner-1')
       .catch((error: unknown) => error);
     expect(offline).toBeInstanceOf(BadGatewayException);
     expect((offline as BadGatewayException).message).toBe(
@@ -187,9 +187,9 @@ describe('OllamaCatalogService', () => {
 
   it('200 但不是 Ollama 结构时报 502，不用空列表掩盖地址写错', async () => {
     fetchMock.mockResolvedValue(okResponse({ detail: 'not found' }));
-    await expect(service.list('http://localhost:11434')).rejects.toBeInstanceOf(
-      BadGatewayException,
-    );
+    await expect(
+      service.list('http://localhost:11434', 'owner-1'),
+    ).rejects.toBeInstanceOf(BadGatewayException);
   });
 
   it('200 但 body 不是 JSON（反代回了 HTML）同样报「不是 Ollama 模型列表」', async () => {
@@ -201,7 +201,7 @@ describe('OllamaCatalogService', () => {
     );
 
     const error = await service
-      .list('http://localhost:11434')
+      .list('http://localhost:11434', 'owner-1')
       .catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(BadGatewayException);
     expect((error as BadGatewayException).message).toBe(
@@ -218,7 +218,7 @@ describe('OllamaCatalogService', () => {
     });
 
     const error = await service
-      .list('http://localhost:11434')
+      .list('http://localhost:11434', 'owner-1')
       .catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(BadGatewayException);
     expect((error as BadGatewayException).message).toBe(
@@ -232,7 +232,7 @@ describe('OllamaCatalogService', () => {
     fetchMock.mockRejectedValue(timeout);
 
     const error = await service
-      .list('http://localhost:11434')
+      .list('http://localhost:11434', 'owner-1')
       .catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(GatewayTimeoutException);
     expect((error as GatewayTimeoutException).message).toBe(
@@ -244,11 +244,16 @@ describe('OllamaCatalogService', () => {
     fetchMock.mockRejectedValue(new Error('boom'));
 
     await service
-      .list('http://host.lan:11434/ollama?token=abc')
+      .list('http://host.lan:11434/ollama?token=abc', 'owner-1')
       .catch(() => undefined);
 
-    const fields = loggerWarn.mock.calls[0][0] as { host: string };
+    const fields = loggerWarn.mock.calls[0][0] as {
+      host: string;
+      ownerId: string;
+    };
     expect(fields.host).toBe('host.lan');
+    // 白名单是全局的：失败日志必须留下「谁在用这条外呼」
+    expect(fields.ownerId).toBe('owner-1');
     // 原始地址（含查询串）不进日志
     expect(JSON.stringify(loggerWarn.mock.calls[0])).not.toContain('token');
   });
