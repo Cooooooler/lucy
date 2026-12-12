@@ -262,11 +262,14 @@ describe('useInfiniteKnowledgeBaseList', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
     // 有限的新鲜期必然留出「还活着但已过期」的窗口（两条时钟独立），会重放全部分页；
-    // 寿命必须有界，否则缓存永远不会被回收、回访也就永远拿不到新数据
+    // 寿命必须有界，否则缓存永远不会被回收、回访也就永远拿不到新数据。
+    // gcTime 不在 hook 里声明、继承全局默认，这里读到的就是应用真实生效的值
     const policy = readCachePolicy(client, unfilteredListKey());
     expect(policy.staleTime).toBe(LIST_STALE_TIME);
     expect(Number.isFinite(policy.staleTime)).toBe(false);
+    // 寿命有界是这套二态缓存的前提（无穷大就永远不会回收，回访也永远拿不到新数据）
     expect(policy.gcTime).toBe(QUERY_GC_TIME);
+    expect(Number.isFinite(policy.gcTime)).toBe(true);
   });
 
   it('失效仍会重取：无穷大新鲜期没有把 invalidate 变成空操作', async () => {

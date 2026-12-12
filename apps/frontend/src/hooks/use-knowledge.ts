@@ -20,7 +20,7 @@ import type {
   KnowledgeDocumentListItem,
   UpdateKnowledgeBaseRequest,
 } from '@/api/types';
-import { LIST_STALE_TIME, QUERY_GC_TIME } from '@/queryClient';
+import { LIST_STALE_TIME } from '@/queryClient';
 import type {
   DocumentListQuery,
   KnowledgeListQuery,
@@ -250,9 +250,9 @@ async function rollbackAndRevalidate(
 /**
  * 游标分页知识库列表（无限滚动）。
  *
- * `staleTime` 取 `LIST_STALE_TIME`（缓存存活期内永不过期）、`gcTime` 取 `QUERY_GC_TIME`：
- * 回访要么直接复用已加载分页，要么缓存已被回收、只取第一页，不会有「还活着但已过期」
- * 而把分页串行重放一遍的窗口（理由见两个常量的说明）。
+ * `staleTime` 取 `LIST_STALE_TIME`（缓存存活期内永不过期），`gcTime` 继承全局默认
+ * （`QUERY_GC_TIME`）：回访要么直接复用已加载分页，要么缓存已被回收、只取第一页，
+ * 不会有「还活着但已过期」而把分页串行重放一遍的窗口（理由见两个常量的说明）。
  */
 export function useInfiniteKnowledgeBaseList(
   filter: KnowledgeListFilter = {},
@@ -269,7 +269,6 @@ export function useInfiniteKnowledgeBaseList(
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     staleTime: LIST_STALE_TIME,
-    gcTime: QUERY_GC_TIME,
   });
 }
 
