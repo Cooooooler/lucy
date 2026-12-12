@@ -87,21 +87,25 @@ function capabilityOf(type: ModelProviderType): string {
  */
 function ollamaOptions(models: OllamaModel[], type: ModelProviderType) {
   const wanted = capabilityOf(type);
-  return models
-    .filter(
-      (m) => m.capabilities.length === 0 || m.capabilities.includes(wanted),
-    )
-    .map((m) => ({
-      value: m.name,
-      label: (
-        <div className="flex items-center justify-between gap-3">
-          <span>{m.name}</span>
-          <span className="text-xs text-gray-400">
-            {[m.parameterSize, m.quantizationLevel].filter(Boolean).join(' · ')}
-          </span>
-        </div>
-      ),
-    }));
+  return models.flatMap((m) =>
+    m.capabilities.length === 0 || m.capabilities.includes(wanted)
+      ? [
+          {
+            value: m.name,
+            label: (
+              <div className="flex items-center justify-between gap-3">
+                <span>{m.name}</span>
+                <span className="text-xs text-gray-400">
+                  {[m.parameterSize, m.quantizationLevel]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              </div>
+            ),
+          },
+        ]
+      : [],
+  );
 }
 
 /** 本机模型下拉的空态文案：区分「地址没填好 / 查询中 / 查失败 / 真没有匹配」 */
