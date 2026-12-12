@@ -24,7 +24,7 @@ export const LIST_STALE_TIME = Number.POSITIVE_INFINITY;
  * 全局 QueryClient 默认配置。
  *
  * 默认策略是「挂载即取新」：`staleTime: 0` 让数据一挂载就视为过期，`gcTime` 让查询
- * 在没人观察时回收；列表类查询自行声明与 `QUERY_GC_TIME` 等长的新鲜期。
+ * 在没人观察时回收；列表类查询另行声明 `LIST_STALE_TIME`，只继承这里的 `gcTime`。
  * - queries.retry=1：网络抖动重试一次，避免瞬时失败直接报错
  * - refetchOnWindowFocus=false：切回窗口不强制刷新，避免打扰（默认值就是 true，必须显式关）
  * - mutations.retry=false：写操作不自动重试，防止重复提交（如注册/发送）

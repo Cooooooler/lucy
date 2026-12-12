@@ -146,6 +146,7 @@ describe('use-model-provider', () => {
     );
     expect(policy.staleTime).toBe(LIST_STALE_TIME);
     expect(policy.gcTime).toBe(QUERY_GC_TIME);
+    expect(Number.isFinite(policy.gcTime)).toBe(true);
   });
 
   it('useRefreshModelProviderList 丢弃全部列表缓存并重新加载', async () => {

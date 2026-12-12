@@ -1,3 +1,4 @@
+import { queryClient } from '@/queryClient';
 import {
   QueryClient,
   QueryClientProvider,
@@ -6,15 +7,19 @@ import {
 import type { ReactNode } from 'react';
 
 /**
- * 测试用 QueryClient：关闭重试，避免失败用例等待默认退避而超时。
+ * 测试用 QueryClient：沿用应用的真实默认配置，只把 retry 关掉（避免失败用例等待退避而超时）。
  *
- * 收口此前各测试文件里逐份复制的 `new QueryClient({ defaultOptions: ... })`。
+ * 必须沿用真实默认而不是留空：hook 里没声明、靠全局默认继承的那部分配置（`gcTime`、
+ * `refetchOnWindowFocus`、`staleTime`）只有在测试 client 也带上时才存在，否则从缓存里读到的
+ * 是库默认值——断言会「碰巧」通过，却完全没验证到应用的配置。
  */
 export function createTestQueryClient(): QueryClient {
+  const defaults = queryClient.getDefaultOptions();
   return new QueryClient({
     defaultOptions: {
-      queries: { retry: false },
-      mutations: { retry: false },
+      ...defaults,
+      queries: { ...defaults.queries, retry: false },
+      mutations: { ...defaults.mutations, retry: false },
     },
   });
 }
