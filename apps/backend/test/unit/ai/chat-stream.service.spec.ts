@@ -235,15 +235,18 @@ describe('ChatStreamService', () => {
     );
     expect(result.map((e) => e.type)).toEqual(['delta', 'error']);
     expect(result[1]).toMatchObject({ type: 'error', data: { code, message } });
-    expect(messageRepo.save).toHaveBeenCalledWith({
-      conversationId: 'c1',
-      role: MessageRole.Ai,
-      content: '半截',
-      thinking: null,
-      status: MessageStatus.Failed,
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- expect.any 的返回类型是 any
-      createdAt: expect.any(Date),
-    });
+    // 归因与错误帧同源落库：重开历史时按同样的码/文案复现
+    expect(messageRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'c1',
+        role: MessageRole.Ai,
+        content: '半截',
+        thinking: null,
+        status: MessageStatus.Failed,
+        errorCode: code,
+        errorMessage: message,
+      }),
+    );
   }
 
   it('中途抛错：落库 failed（含半截内容）', () =>
@@ -319,15 +322,17 @@ describe('ChatStreamService', () => {
           message: '模型调用超时',
         },
       });
-      expect(messageRepo.save).toHaveBeenCalledWith({
-        conversationId: 'c1',
-        role: MessageRole.Ai,
-        content: '你',
-        thinking: null,
-        status: MessageStatus.Failed,
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- expect.any 的返回类型是 any
-        createdAt: expect.any(Date),
-      });
+      expect(messageRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          conversationId: 'c1',
+          role: MessageRole.Ai,
+          content: '你',
+          thinking: null,
+          status: MessageStatus.Failed,
+          errorCode: ErrorCode.AI_GENERATE_TIMEOUT,
+          errorMessage: '模型调用超时',
+        }),
+      );
     } finally {
       vi.useRealTimers();
     }
@@ -347,15 +352,17 @@ describe('ChatStreamService', () => {
     );
 
     await events(service.sendMessage('1', 'c1', { content: 'hi' }));
-    expect(messageRepo.save).toHaveBeenCalledWith({
-      conversationId: 'c1',
-      role: MessageRole.Ai,
-      content: '',
-      thinking: null,
-      status: MessageStatus.Failed,
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- expect.any 的返回类型是 any
-      createdAt: expect.any(Date),
-    });
+    expect(messageRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'c1',
+        role: MessageRole.Ai,
+        content: '',
+        thinking: null,
+        status: MessageStatus.Failed,
+        errorCode: ErrorCode.AI_GENERATE_FAILED,
+        errorMessage: '生成失败',
+      }),
+    );
   });
 
   it('会话不属于当前用户：发 error 事件且不保存', async () => {
@@ -626,15 +633,17 @@ describe('ChatStreamService', () => {
     expect(captured.signal?.aborted).toBe(true);
     release?.();
     await vi.waitFor(() =>
-      expect(messageRepo.save).toHaveBeenCalledWith({
-        conversationId: 'c1',
-        role: MessageRole.Ai,
-        content: '半截',
-        thinking: null,
-        status: MessageStatus.Aborted,
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- expect.any 的返回类型是 any
-        createdAt: expect.any(Date),
-      }),
+      expect(messageRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          conversationId: 'c1',
+          role: MessageRole.Ai,
+          content: '半截',
+          thinking: null,
+          status: MessageStatus.Aborted,
+          errorCode: ErrorCode.AI_GENERATE_ABORTED,
+          errorMessage: '生成中断',
+        }),
+      ),
     );
   });
 

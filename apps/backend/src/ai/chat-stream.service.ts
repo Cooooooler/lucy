@@ -524,6 +524,10 @@ export class ChatStreamService implements BeforeApplicationShutdown {
         content: context.answer,
         thinking: context.thinkingAll || null,
         status,
+        errorCode: kind.code,
+        errorMessage: kind.message,
+        // 失败归因与错误帧同源：历史里重开该会话时按同样的码/文案复现，而不是回落成
+        // 笼统的「生成失败」（kind.message 是 messages.ts 里的用户文案，不含基础设施细节）
         // 显式时间戳：保证失败行排在它回答的那条用户消息之后（见 answeredAt 注释）
         createdAt: context.createdAt,
       })

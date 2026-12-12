@@ -39,6 +39,20 @@ export class MessageItemDto {
   })
   truncated: boolean | null;
 
+  @ApiProperty({
+    description: '失败错误码（AI 流式错误码；成功消息为空）',
+    type: Number,
+    nullable: true,
+  })
+  errorCode: number | null;
+
+  @ApiProperty({
+    description: '失败原因（与首轮流式展示一致的用户文案；成功消息为空）',
+    type: String,
+    nullable: true,
+  })
+  errorMessage: string | null;
+
   @ApiProperty({ description: '创建时间' })
   createdAt: Date;
 }

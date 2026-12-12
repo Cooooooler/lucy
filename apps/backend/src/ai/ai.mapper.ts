@@ -29,6 +29,8 @@ export function toMessageItem(message: Message): MessageItemDto {
     thinking,
     status,
     truncated,
+    errorCode,
+    errorMessage,
     createdAt,
   } = message;
   return {
@@ -39,6 +41,8 @@ export function toMessageItem(message: Message): MessageItemDto {
     thinking,
     status,
     truncated,
+    errorCode,
+    errorMessage,
     createdAt,
   };
 }

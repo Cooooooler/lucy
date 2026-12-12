@@ -229,6 +229,8 @@ describe('AiService', () => {
       'content',
       'conversationId',
       'createdAt',
+      'errorCode',
+      'errorMessage',
       'id',
       'role',
       'status',

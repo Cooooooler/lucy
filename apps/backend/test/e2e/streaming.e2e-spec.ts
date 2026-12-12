@@ -1,8 +1,10 @@
 import { Conversation } from '@/ai/entities/conversation.entity.js';
 import { Message } from '@/ai/entities/message.entity.js';
+import { BaseUrlPrivateAddressError } from '@/common/base-url-blocked.error.js';
 import { ModelProvider } from '@/model-provider/entities/model-provider.entity.js';
 import { ModelClientFactory } from '@/model-provider/model-client.factory.js';
 import { User } from '@/users/user.entity.js';
+import { ErrorCode } from '@lucy/shared';
 import { INestApplication } from '@nestjs/common';
 import {
   type ApiBody,
@@ -40,6 +42,8 @@ import { DataSource, In } from 'typeorm';
 type PlanChunk = { content: string; delayMs?: number };
 
 let streamPlan: PlanChunk[] = [];
+/** 分片放完之后抛出的错误：失败归因用例靠它制造「流内失败」 */
+let streamError: Error | null = null;
 
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => {
@@ -69,6 +73,8 @@ const fakeChat: FakeChatShape = {
           if (chunk.delayMs) await sleep(chunk.delayMs);
           yield { content: chunk.content };
         }
+        // 已产出半截回答后失败：模拟供应商/地址守卫在流中途抛错
+        if (streamError) throw streamError;
         // 真实 LangChain 的收尾分片只有元数据（content 为空、带 finish_reason）
         yield { content: '', response_metadata: { finish_reason: 'stop' } };
       })(),
@@ -205,13 +211,15 @@ type MessageRow = {
   status: string | null;
   thinking: string | null;
   truncated: boolean | null;
+  error_code: number | null;
+  error_message: string | null;
 };
 
 let dataSource: DataSource;
 
 async function messageRows(conversationId: string): Promise<MessageRow[]> {
   return dataSource.query<MessageRow[]>(
-    `SELECT role, content, status, thinking, truncated
+    `SELECT role, content, status, thinking, truncated, error_code, error_message
        FROM ai_messages
       WHERE conversation_id = $1
       ORDER BY created_at ASC, id ASC`,
@@ -403,6 +411,62 @@ describe('AI streaming chat (e2e)', () => {
       [conversationId],
     );
     expect(conversations[0].title).toBe('流式标题');
+  });
+
+  it('失败归因落库：历史详情的文案与首轮 error 帧逐字一致（不回落笼统「生成失败」）', async () => {
+    const blockedText =
+      'API Base URL 指向私网/回环地址，该主机未被服务端放行；请改用公网地址或联系管理员';
+    streamPlan = [{ content: '半截' }];
+    streamError = new BaseUrlPrivateAddressError();
+    const conversationId = await createConversation();
+
+    try {
+      const res = await sendMessage(conversationId, '私网地址用例的提问');
+      const events = eventsOf(res.frames.slice(0, -1));
+      expect(events.map((event) => event.type)).toEqual(['delta', 'error']);
+      // 首轮那句可执行提示（用户实际看到的那一条）
+      expect(events.at(-1)?.data).toEqual({
+        code: ErrorCode.AI_BASE_URL_BLOCKED,
+        message: blockedText,
+      });
+
+      // 落库：错误码与文案跟着失败的 AI 行一起持久化
+      const rows = await waitForAiRow(conversationId);
+      expect(rows[1]).toMatchObject({
+        role: 'ai',
+        content: '半截',
+        status: 'failed',
+        error_code: ErrorCode.AI_BASE_URL_BLOCKED,
+        error_message: blockedText,
+      });
+
+      // 重开会话走的是会话详情（前端历史来源）：必须复现首轮同一句话，
+      // 这正是「首轮显示私网提示、重开后变成生成失败」的回归点
+      const detail = await request(server)
+        .get(`/v1/ai/conversations/${conversationId}`)
+        .set(auth())
+        .expect(200);
+      const messages = (
+        detail.body as ApiBody<{
+          messages: {
+            role: string;
+            content: string;
+            status: string | null;
+            errorCode: number | null;
+            errorMessage: string | null;
+          }[];
+        }>
+      ).data.messages;
+      expect(messages.at(-1)).toMatchObject({
+        role: 'ai',
+        content: '半截',
+        status: 'failed',
+        errorCode: ErrorCode.AI_BASE_URL_BLOCKED,
+        errorMessage: events.at(-1)?.data.message,
+      });
+    } finally {
+      streamError = null;
+    }
   });
 
   it('客户端中途断开：半截回答按 aborted 落库、进程存活且同会话可继续生成', async () => {
