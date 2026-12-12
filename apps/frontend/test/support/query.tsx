@@ -22,9 +22,9 @@ export function createTestQueryClient(): QueryClient {
 /**
  * 读出某条查询在缓存里的实际策略（`staleTime` / `gcTime`）。
  *
- * `Query.options` 的公开类型不含这两项，但运行时由 observer 选项合并而来；要断言
- * 「新鲜期 == 缓存寿命」这类策略只能从这里读。查询不在缓存里时返回空对象（断言会因此失败，
- * 不会因为两侧都是 undefined 而误绿）。
+ * `Query.options` 的公开类型不含这两项，但运行时由 observer 选项合并而来；要断言缓存
+ * 策略只能从这里读。查询不在缓存里时返回空对象（断言会因此失败，不会因为两侧都是
+ * undefined 而误绿）。
  */
 export function readCachePolicy(
   client: QueryClient,

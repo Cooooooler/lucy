@@ -14,7 +14,7 @@ import {
   useUpdateModelProvider,
   useUpdateModelProviderDefaults,
 } from '@/hooks/use-model-provider.js';
-import { QUERY_GC_TIME } from '@/queryClient';
+import { LIST_STALE_TIME, QUERY_GC_TIME } from '@/queryClient';
 import {
   createTestQueryClient,
   createQueryWrapper as createWrapper,
@@ -129,7 +129,7 @@ describe('use-model-provider', () => {
     ).toHaveLength(2);
   });
 
-  it('新鲜期等于缓存寿命：不存在「还活着但已过期」而重放全部分页的窗口', async () => {
+  it('缓存策略：存活期内永不算过期（staleTime 无穷大），寿命仍有限', async () => {
     api.listModelProvidersApi.mockResolvedValue(
       cursorPage([makeModel({ id: 'm1' })], null),
     );
@@ -139,14 +139,13 @@ describe('use-model-provider', () => {
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-    // 两者必须同为 QUERY_GC_TIME：相等才满足「过期 ⟹ 已被回收」，
-    // 否则过期但仍存活的那段时间里，无限查询会把已加载分页按游标串行重取一遍
+    // 与知识库列表同一策略：新鲜期无穷大（回访不重放）、寿命有界（缓存终会被回收）
     const policy = readCachePolicy(
       client,
       modelProviderKeys.list({ limit: MODEL_PROVIDER_PAGE_SIZE }),
     );
-    expect(policy.staleTime).toBe(QUERY_GC_TIME);
-    expect(policy.gcTime).toBe(policy.staleTime);
+    expect(policy.staleTime).toBe(LIST_STALE_TIME);
+    expect(policy.gcTime).toBe(QUERY_GC_TIME);
   });
 
   it('useRefreshModelProviderList 丢弃全部列表缓存并重新加载', async () => {

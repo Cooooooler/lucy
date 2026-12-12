@@ -18,7 +18,7 @@ import {
   useUpdateKnowledgeBase,
   useUpdateKnowledgeVisibility,
 } from '@/hooks/use-knowledge.js';
-import { QUERY_GC_TIME } from '@/queryClient';
+import { LIST_STALE_TIME, QUERY_GC_TIME } from '@/queryClient';
 import { QueryClient, type QueryKey } from '@tanstack/react-query';
 import {
   makeDocument as makeDoc,
@@ -253,7 +253,7 @@ describe('useInfiniteKnowledgeBaseList', () => {
     expect(remounted.current.data?.pages).toHaveLength(2);
   });
 
-  it('新鲜期等于缓存寿命：不存在「还活着但已过期」而重放全部分页的窗口', async () => {
+  it('缓存策略：存活期内永不算过期（staleTime 无穷大），寿命仍有限', async () => {
     api.listKnowledgeBasesApi.mockResolvedValue(cursorPage([makeBase()], null));
     const client = createTestQueryClient();
     const { result } = renderHook(() => useInfiniteKnowledgeBaseList(), {
@@ -261,11 +261,32 @@ describe('useInfiniteKnowledgeBaseList', () => {
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-    // 两者必须同为 QUERY_GC_TIME：相等才满足「过期 ⟹ 已被回收」，
-    // 否则过期但仍存活的那段时间里，无限查询会把已加载分页按游标串行重取一遍
+    // 有限的新鲜期必然留出「还活着但已过期」的窗口（两条时钟独立），会重放全部分页；
+    // 寿命必须有界，否则缓存永远不会被回收、回访也就永远拿不到新数据
     const policy = readCachePolicy(client, unfilteredListKey());
-    expect(policy.staleTime).toBe(QUERY_GC_TIME);
-    expect(policy.gcTime).toBe(policy.staleTime);
+    expect(policy.staleTime).toBe(LIST_STALE_TIME);
+    expect(Number.isFinite(policy.staleTime)).toBe(false);
+    expect(policy.gcTime).toBe(QUERY_GC_TIME);
+  });
+
+  it('失效仍会重取：无穷大新鲜期没有把 invalidate 变成空操作', async () => {
+    api.listKnowledgeBasesApi.mockResolvedValue(cursorPage([makeBase()], null));
+    const client = createTestQueryClient();
+    const { result } = renderHook(() => useInfiniteKnowledgeBaseList(), {
+      wrapper: createWrapper(client),
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(api.listKnowledgeBasesApi).toHaveBeenCalledTimes(1);
+
+    // staleTime 用 Infinity 而不是 'static'：后者让 Query.isStatic() 为真，
+    // refetchQueries 会跳过该查询，写操作的失效与刷新按钮都会哑火
+    await act(async () => {
+      await client.invalidateQueries({
+        queryKey: knowledgeKeys.baseListAll(),
+      });
+    });
+    expect(api.listKnowledgeBasesApi).toHaveBeenCalledTimes(2);
+    expect(result.current.data?.pages).toHaveLength(1);
   });
 });
 
