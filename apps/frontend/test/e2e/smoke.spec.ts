@@ -58,9 +58,10 @@ const fakeDocument = () => ({
 });
 
 /**
- * 会话详情夹具：一条带 fenced code block 的 AI 消息。
- * 代码块的语言是高亮链路唯一的端到端入口——语言包没加载上时它静默退化成纯文本，
- * 只有断言「真的产出了 prism token 节点」才能拦住（见文件末尾的代码块用例）。
+ * 会话详情夹具：两条带 fenced code block 的 AI 消息。
+ * 代码块是语言包链路唯一的端到端入口——语言没注册上时它静默退化成纯文本，只有断言
+ * 「真的产出了 prism token 节点」才能拦住（见文件末尾的代码块用例）。
+ * `ts` 走静态注册的高频语言，`python` 走首次出现才整批懒加载的低频语言。
  */
 const FAKE_CONVERSATION = {
   id: 'c1',
@@ -76,6 +77,16 @@ const FAKE_CONVERSATION = {
       content: ['```ts', 'const answer: number = 42;', '```'].join('\n'),
       status: 'done',
       createdAt: '2024-01-01T00:00:00Z',
+    },
+    {
+      id: 'msg2',
+      conversationId: 'c1',
+      role: 'ai',
+      content: ['```python', 'def add(a, b):', '    return a + b', '```'].join(
+        '\n',
+      ),
+      status: 'done',
+      createdAt: '2024-01-01T00:00:01Z',
     },
   ],
 };
@@ -291,4 +302,9 @@ test('/chat 代码块渲染为高亮', async ({ page }) => {
   const tokens = page.locator('pre code span span');
   await expect(tokens.first()).toBeVisible();
   expect(await tokens.count()).toBeGreaterThan(1);
+
+  // 低频语言走懒加载：首次渲染是纯文本，语言包到位后自动补上高亮（不需要用户操作）
+  await expect(page.locator('pre code span span:text-is("def")')).toHaveCount(
+    1,
+  );
 });

@@ -1,4 +1,9 @@
 import { errorStatusOf } from '@/api/client';
+import {
+  isCoreLanguage,
+  isExtraLanguage,
+  loadExtraLanguages,
+} from '@/components/lib/prism-languages';
 import { PageShell } from '@/components/page-shell';
 import {
   useConversationList,
@@ -71,24 +76,6 @@ import {
   useRef,
   useState,
 } from 'react';
-import bash from 'react-syntax-highlighter/dist/esm/languages/prism/bash.js';
-import css from 'react-syntax-highlighter/dist/esm/languages/prism/css.js';
-import diff from 'react-syntax-highlighter/dist/esm/languages/prism/diff.js';
-import docker from 'react-syntax-highlighter/dist/esm/languages/prism/docker.js';
-import go from 'react-syntax-highlighter/dist/esm/languages/prism/go.js';
-import java from 'react-syntax-highlighter/dist/esm/languages/prism/java.js';
-import javascript from 'react-syntax-highlighter/dist/esm/languages/prism/javascript.js';
-import json from 'react-syntax-highlighter/dist/esm/languages/prism/json.js';
-import jsx from 'react-syntax-highlighter/dist/esm/languages/prism/jsx.js';
-import markdown from 'react-syntax-highlighter/dist/esm/languages/prism/markdown.js';
-import markup from 'react-syntax-highlighter/dist/esm/languages/prism/markup.js';
-import python from 'react-syntax-highlighter/dist/esm/languages/prism/python.js';
-import rust from 'react-syntax-highlighter/dist/esm/languages/prism/rust.js';
-import scss from 'react-syntax-highlighter/dist/esm/languages/prism/scss.js';
-import sql from 'react-syntax-highlighter/dist/esm/languages/prism/sql.js';
-import tsx from 'react-syntax-highlighter/dist/esm/languages/prism/tsx.js';
-import typescript from 'react-syntax-highlighter/dist/esm/languages/prism/typescript.js';
-import yaml from 'react-syntax-highlighter/dist/esm/languages/prism/yaml.js';
 import SyntaxHighlighter from 'react-syntax-highlighter/dist/esm/prism-light.js';
 
 const { Text } = Typography;
@@ -274,57 +261,47 @@ function normalizeLang(info: string | undefined): string {
 }
 
 /**
- * 这里按需静态注册 prism 语言包，而不是继续用 `@ant-design/x` 的 CodeHighlighter：
- * 后者「轻量模式」按语言名拼路径动态导入（`languages/prism/${lang}`），浏览器解析不了这类裸模块
- * 说明符、每次渲染都刷一条报错；而换它的全量模式又会把整份 refractor（全部 300 种语言，
- * 631 kB / 228 kB gzip）静态拖进 /chat。注册表只放代码块里真会出现的语言，未注册的语言
- * 由 RSH 自己兜底成纯文本。
+ * 代码块：语言标签 + 复制按钮 + 语法高亮，行内 code 不经过这里。
+ * `highlight` 为 false 时只渲染等宽纯文本——流式期间每条 delta 都会重跑一次 prism 分词，
+ * 长代码块上是 O(n²) 的主线程开销，等文本不再变化时再分词。
  */
-const PRISM_LANGUAGES: Record<string, unknown> = {
-  bash,
-  css,
-  diff,
-  docker,
-  go,
-  java,
-  javascript,
-  json,
-  jsx,
-  markdown,
-  markup,
-  python,
-  rust,
-  scss,
-  sql,
-  tsx,
-  typescript,
-  yaml,
-};
-
-for (const [name, language] of Object.entries(PRISM_LANGUAGES)) {
-  SyntaxHighlighter.registerLanguage(name, language);
-}
-
-/**
- * 代码块渲染：块级 code 渲染成「语言标签 + 复制按钮 + 语法高亮」，行内 code 保持原样。
- * 组件与映射表都放在模块级，避免每次渲染产生新引用导致子树重建。
- */
-const MarkdownCode: FC<ComponentProps> = ({
+const CodeBlock: FC<ComponentProps & { highlight: boolean }> = ({
   className,
   children,
   block,
   lang,
+  highlight,
 }) => {
   const code = typeof children === 'string' ? children : '';
+  const language = normalizeLang(
+    lang || LANGUAGE_CLASS.exec(className ?? '')?.[1],
+  );
+
+  // 低频语言首次出现时才整批懒加载语言包（见 components/lib/prism-languages.ts），
+  // 落地后重渲染一次把高亮补上；高频语言已静态注册，这里直接是高亮态。
+  const [extraReady, setExtraReady] = useState(false);
+  const needsExtra =
+    highlight &&
+    !extraReady &&
+    isExtraLanguage(language) &&
+    !isCoreLanguage(language);
+  useEffect(() => {
+    if (!needsExtra) return;
+    let alive = true;
+    void loadExtraLanguages().then(() => {
+      if (alive) setExtraReady(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [needsExtra]);
 
   if (!block || !code) {
     return <code className={className}>{children}</code>;
   }
-  const language = normalizeLang(
-    lang || LANGUAGE_CLASS.exec(className ?? '')?.[1],
-  );
   // 行尾那个换行是 fenced code 自带的分隔符，渲染时会多出一行空白
   const source = code.replace(/\n$/, '');
+  const highlighted = highlight && language && !needsExtra;
 
   return (
     // 气泡底色也是灰的，加一道极浅描边 + 圆角把代码块和正文分开
@@ -336,7 +313,7 @@ const MarkdownCode: FC<ComponentProps> = ({
         <Actions.Copy text={code} />
       </div>
       <div className="overflow-hidden bg-(--ant-color-bg-container)">
-        {language ? (
+        {highlighted ? (
           <SyntaxHighlighter language={language} style={CODE_THEME} wrapLines>
             {source}
           </SyntaxHighlighter>
@@ -353,7 +330,19 @@ const MarkdownCode: FC<ComponentProps> = ({
   );
 };
 
+/** 静止态：完整高亮 */
+const MarkdownCode: FC<ComponentProps> = (props) => (
+  <CodeBlock {...props} highlight />
+);
+
+/** 流式态：只渲染纯文本，避免每条 delta 都重新分词 */
+const StreamingMarkdownCode: FC<ComponentProps> = (props) => (
+  <CodeBlock {...props} highlight={false} />
+);
+
+// 两个映射表都是模块级常量：XMarkdown 的 components 引用一变，整篇 markdown 会重新解析
 const MARKDOWN_COMPONENTS = { code: MarkdownCode };
+const STREAMING_MARKDOWN_COMPONENTS = { code: StreamingMarkdownCode };
 
 /** 思考折叠块：思考进行中展开并闪烁；完成/历史默认收起，用户可手动切换 */
 const ThinkingBlock = ({
@@ -393,17 +382,18 @@ const MessageBody: FC<{
   const deferredThinking = useDeferredValue(thinking);
   // 思考进行中 = 还在流式且尚未产出回答（用原始值判断，避免 defer 造成状态滞后）
   const thinkingActive = Boolean(thinking) && Boolean(streaming) && !content;
+  // 流式期间代码块只渲染纯文本：每条 delta 都重新分词是长代码块卡顿的主因
+  const components = streaming
+    ? STREAMING_MARKDOWN_COMPONENTS
+    : MARKDOWN_COMPONENTS;
   return (
     <div className={'flex flex-col gap-2'}>
       {thinking ? (
         <ThinkingBlock thinkingActive={thinkingActive}>
-          <XMarkdown
-            content={deferredThinking}
-            components={MARKDOWN_COMPONENTS}
-          />
+          <XMarkdown content={deferredThinking} components={components} />
         </ThinkingBlock>
       ) : null}
-      <XMarkdown content={deferredContent} components={MARKDOWN_COMPONENTS} />
+      <XMarkdown content={deferredContent} components={components} />
       {truncated ? (
         <div className="text-xs text-amber-600">
           ⚠️ 回复被截断（已达长度上限），可重新发送后再试
