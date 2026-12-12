@@ -154,7 +154,7 @@ type RouteCase = {
   /**
    * 落地后应停在哪条路径，默认与 path 相同。
    * 显式断言路径能挡住「页面被重定向走、其实没测到」这类假阳性——
-   * 实测踩过两次：已登录访问 /login 会被弹回首页；未登录时给 HTTP 401 会让 /register 被弹到 /login。
+   * 实测踩过两次：已登录访问 /login 会被弹回知识库；未登录时给 HTTP 401 会让 /register 被弹到 /login。
    * 而文档标题对登录/注册页是静态的 "Lucy"，光看标题发现不了重定向。
    */
   expectPath?: string;
@@ -173,7 +173,13 @@ const ROUTES: RouteCase[] = [
     anchor: 'input[placeholder="lucy"]',
     authenticated: false,
   },
-  { path: '/', title: '首页 - Lucy', anchor: 'text=用户数' },
+  // 首页暂时下线：/ 只做落地重定向，停在知识库列表
+  {
+    path: '/',
+    title: '知识库 - Lucy',
+    anchor: 'text=新增知识库',
+    expectPath: '/knowledge',
+  },
   { path: '/knowledge', title: '知识库 - Lucy', anchor: 'text=新增知识库' },
   {
     path: '/knowledge/kb1',

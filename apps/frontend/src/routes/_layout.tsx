@@ -5,7 +5,6 @@ import { ThemeSwitcher } from '@/theme/switch/theme-switcher';
 import {
   ApiOutlined,
   DatabaseOutlined,
-  HomeOutlined,
   OllamaFilled,
   TeamOutlined,
 } from '@ant-design/icons';
@@ -32,7 +31,6 @@ const { Text } = Typography;
 const menuData = {
   path: '/',
   routes: [
-    { path: '/', name: '首页', icon: <HomeOutlined /> },
     { path: '/knowledge', name: '知识库', icon: <DatabaseOutlined /> },
     { path: '/chat', name: '聊天机器人', icon: <OllamaFilled /> },
     {

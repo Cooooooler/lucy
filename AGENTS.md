@@ -124,7 +124,7 @@ pnpm --filter @lucy/shared build                                      # 消费�
 构建 `tsc -b && vite build`（`tsconfig.json` 引用 app/node 两份）。dev server 把 `/api` 代理到 `http://localhost:3000` 并在代理处去掉前缀，前端 dev 的 baseURL 是 `/api/`。
 
 - **`vite dev` 与 `NODE_ENV`**：`import.meta.env.DEV` 就是 `!(NODE_ENV === 'production')`。外部 shell/CI/IDE 带着 `NODE_ENV=production` 时，dev server 会走生产 baseURL 逻辑、绕过 `/api` 代理，写请求被 SPA fallback 拦成 404。`vite.config.ts` 已在 `serve` 里把 NODE_ENV 钉回 `development`（`vite build` 的 production 语义不受影响）；e2e 用例同样不能继承外部 NODE_ENV。
-- **路由**：TanStack Router 文件式，`src/routes/` 下 `_auth/{login,register}`、`_layout/{index,chat,integration,knowledge,users}`、`_layout/integration/model-provider`、`_layout/knowledge/$kbId`。`src/routeTree.gen.ts` 由插件生成，勿手改。
+- **路由**：TanStack Router 文件式，`src/routes/` 下 `_auth/{login,register}`、`_layout/{index,chat,integration,knowledge,users}`、`_layout/integration/model-provider`、`_layout/knowledge/$kbId`。`src/routeTree.gen.ts` 由插件生成，勿手改。`_layout/index`（`/`）当前只是落地重定向到 `/knowledge`——首页暂时下线。默认页只在这一处决定：登录成功、已登录访问 `_auth`、非 admin 访问 `users` 仍然跳 `/`，由这条重定向落到知识库；`/` 也只能由这个文件承接（删掉就落到默认 404）。
 - **状态与请求**：TanStack Store（`src/stores/auth.ts`）+ TanStack Query（`src/queryClient.ts`）、antd 6 + ProComponents + ahooks。
 - **别名**：`@/*` → `./src/*`、`@test/*` → `./test/*`（`tsconfig.app.json`，由 Vite 8 的 `resolve.tsconfigPaths` 解析，没有 `vite-tsconfig-paths` 插件）。不存在 `@api`/`@bg`/`@components` 这类短别名。
 - **目录**：`src/{api,auth,backgrounds,components,hooks,routes,stores,theme,assets}`；测试在 `test/unit/`、`test/e2e/`、`test/support/`（按能力域，不镜像 `src/`）。

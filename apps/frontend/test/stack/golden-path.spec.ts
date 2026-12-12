@@ -49,7 +49,8 @@ test('注册 → UI 登录 → 真库写入 → 整页重载后列表由真实 A
     data: { accessToken: string };
   };
   expect(loginBody.code).toBe(0);
-  await expect(page).toHaveURL(/\/$/, { timeout: 20_000 });
+  // 登录落到默认页：首页暂时下线，/ 会重定向到知识库（见 routes/_layout/index.tsx）
+  await expect(page).toHaveURL(/\/knowledge$/, { timeout: 20_000 });
   const accessToken = loginBody.data.accessToken;
   expect(accessToken).toBeTruthy();
 
