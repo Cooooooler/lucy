@@ -1,4 +1,8 @@
 import { errorStatusOf } from '@/api/client';
+import {
+  MARKDOWN_COMPONENTS,
+  STREAMING_MARKDOWN_COMPONENTS,
+} from '@/components/code-block';
 import { PageShell } from '@/components/page-shell';
 import {
   useConversationList,
@@ -27,7 +31,6 @@ import {
 import {
   Bubble,
   type BubbleProps,
-  CodeHighlighter,
   type ConversationItemType,
   Conversations,
   type ConversationsProps,
@@ -37,7 +40,7 @@ import {
   Think,
   Welcome,
 } from '@ant-design/x';
-import XMarkdown, { type ComponentProps } from '@ant-design/x-markdown';
+import XMarkdown from '@ant-design/x-markdown';
 import type { RoleType } from '@ant-design/x/es/bubble/interface';
 import type { ThinkProps } from '@ant-design/x/es/think/Think';
 import { CONVERSATION_TITLE_MAX_LENGTH } from '@lucy/shared';
@@ -61,7 +64,6 @@ import {
 import dayjs from 'dayjs';
 import {
   type ComponentRef,
-  type CSSProperties,
   type FC,
   type ReactNode,
   type UIEvent,
@@ -167,121 +169,6 @@ const ASSISTANT_MENU_ITEMS = CHAT_ASSISTANTS.map((a) => ({
   label: a.label,
 }));
 
-/**
- * CodeHighlighter 内部写死 oneLight 主题（暗色下会是一块白底），这里覆写为自定义主题：
- * 颜色全部取 index.css 里的 --lucy-code-* 变量，亮/暗各一套，因此不必随主题切换。
- */
-const CODE_THEME: Record<string, CSSProperties> = {
-  'pre[class*="language-"]': {
-    margin: 0,
-    padding: '12px 16px',
-    background: 'var(--lucy-code-bg)',
-    color: 'var(--lucy-code-text)',
-    fontSize: 12.5,
-    lineHeight: 1.6,
-  },
-  'code[class*="language-"]': {
-    background: 'transparent',
-    color: 'inherit',
-    fontFamily: 'inherit',
-    fontSize: 'inherit',
-  },
-  comment: { color: 'var(--lucy-code-muted)' },
-  prolog: { color: 'var(--lucy-code-muted)' },
-  doctype: { color: 'var(--lucy-code-muted)' },
-  punctuation: { color: 'var(--lucy-code-muted)' },
-  keyword: { color: 'var(--lucy-code-keyword)' },
-  operator: { color: 'var(--lucy-code-keyword)' },
-  builtin: { color: 'var(--lucy-code-number)' },
-  boolean: { color: 'var(--lucy-code-number)' },
-  number: { color: 'var(--lucy-code-number)' },
-  'attr-name': { color: 'var(--lucy-code-number)' },
-  string: { color: 'var(--lucy-code-string)' },
-  'attr-value': { color: 'var(--lucy-code-string)' },
-  function: { color: 'var(--lucy-code-function)' },
-  'class-name': { color: 'var(--lucy-code-function)' },
-  tag: { color: 'var(--lucy-code-tag)' },
-};
-
-const CODE_HIGHLIGHT_PROPS = { style: CODE_THEME };
-
-/** 从 `language-xxx` 类名取语言标记（模块级，避免流式期间每帧重建 RegExp） */
-const LANGUAGE_CLASS = /language-([\w+#.-]+)/;
-
-/**
- * prism 按需加载按文件名拼路径（`languages/prism/${lang}`），而 XMarkdown 交来的 `lang`
- * 是 fenced code 的 info string（可能是 `ts title="x"`、`js {1,3}` 或大写 `TS`），
- * 直接透传会让动态导入失败并回落成无高亮纯文本。这里只取首个词、转小写并映射常用别名；
- * 未收录的语言返回空串，CodeHighlighter 会直接渲染纯 `<code>`，不会触发导入。
- */
-const PRISM_LANG_ALIASES: Record<string, string> = {
-  ts: 'typescript',
-  typescript: 'typescript',
-  tsx: 'tsx',
-  js: 'javascript',
-  jsx: 'jsx',
-  mjs: 'javascript',
-  javascript: 'javascript',
-  json: 'json',
-  bash: 'bash',
-  sh: 'bash',
-  shell: 'bash',
-  zsh: 'bash',
-  python: 'python',
-  py: 'python',
-  java: 'java',
-  go: 'go',
-  rust: 'rust',
-  sql: 'sql',
-  css: 'css',
-  scss: 'scss',
-  html: 'markup',
-  xml: 'markup',
-  yml: 'yaml',
-  yaml: 'yaml',
-  md: 'markdown',
-  markdown: 'markdown',
-  diff: 'diff',
-  dockerfile: 'docker',
-};
-
-function normalizeLang(info: string | undefined): string {
-  const key = (info ?? '').trim().toLowerCase().split(/\s+/)[0];
-  return PRISM_LANG_ALIASES[key] ?? '';
-}
-
-/**
- * 代码块渲染：块级 code 交给 CodeHighlighter（语法高亮 + 语言标签 + 复制按钮），
- * 行内 code 保持原样。组件与映射表都放在模块级，避免每次渲染产生新引用导致子树重建。
- */
-const MarkdownCode: FC<ComponentProps> = ({
-  className,
-  children,
-  block,
-  lang,
-}) => {
-  const code = typeof children === 'string' ? children : '';
-
-  if (!block || !code) {
-    return <code className={className}>{children}</code>;
-  }
-  const language = normalizeLang(
-    lang || LANGUAGE_CLASS.exec(className ?? '')?.[1],
-  );
-  return (
-    <CodeHighlighter
-      lang={language}
-      highlightProps={CODE_HIGHLIGHT_PROPS}
-      // 气泡底色也是灰的，加一道极浅描边 + 圆角把代码块和正文分开
-      className="my-1 overflow-hidden rounded-lg border border-solid border-(--ant-color-border-secondary)"
-    >
-      {code}
-    </CodeHighlighter>
-  );
-};
-
-const MARKDOWN_COMPONENTS = { code: MarkdownCode };
-
 /** 思考折叠块：思考进行中展开并闪烁；完成/历史默认收起，用户可手动切换 */
 const ThinkingBlock = ({
   children,
@@ -320,17 +207,20 @@ const MessageBody: FC<{
   const deferredThinking = useDeferredValue(thinking);
   // 思考进行中 = 还在流式且尚未产出回答（用原始值判断，避免 defer 造成状态滞后）
   const thinkingActive = Boolean(thinking) && Boolean(streaming) && !content;
+  // 流式期间代码块只渲染纯文本：每条 delta 都重新分词是长代码块卡顿的主因。
+  // 切换时机要等 deferred 值追平——否则会先用上一帧的旧内容分词一次、再用最终内容分词一次。
+  const settled = !streaming && deferredContent === content;
+  const components = settled
+    ? MARKDOWN_COMPONENTS
+    : STREAMING_MARKDOWN_COMPONENTS;
   return (
     <div className={'flex flex-col gap-2'}>
       {thinking ? (
         <ThinkingBlock thinkingActive={thinkingActive}>
-          <XMarkdown
-            content={deferredThinking}
-            components={MARKDOWN_COMPONENTS}
-          />
+          <XMarkdown content={deferredThinking} components={components} />
         </ThinkingBlock>
       ) : null}
-      <XMarkdown content={deferredContent} components={MARKDOWN_COMPONENTS} />
+      <XMarkdown content={deferredContent} components={components} />
       {truncated ? (
         <div className="text-xs text-amber-600">
           ⚠️ 回复被截断（已达长度上限），可重新发送后再试
