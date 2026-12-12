@@ -150,7 +150,8 @@ const ModelNameInput: FC<ModelNameInputProps> = ({
     vendor === 'ollama' && isHttpUrl(debouncedBaseUrl)
       ? debouncedBaseUrl.trim()
       : undefined;
-  const catalog = useOllamaModels(modelsOpen ? lookupUrl : undefined);
+  // key 只跟地址走，开合只控制要不要发：关闭态点刷新才不会落到空地址那一格缓存
+  const catalog = useOllamaModels(lookupUrl, { enabled: modelsOpen });
   const options = useMemo(
     () => ollamaOptions(catalog.data?.models ?? [], type),
     [catalog.data, type],

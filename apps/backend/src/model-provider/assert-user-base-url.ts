@@ -23,4 +23,12 @@ export function assertUserBaseUrlAllowed(
     }
     throw error;
   }
+  // URL 里的 userinfo 不会被真正用上：undici 对带凭据的地址直接抛 TypeError，最后只会变成
+  // 「无法连接该地址」。与其让用户以为网络坏了，不如在入口说清凭证该填 API Key。
+  const url = new URL(baseUrl);
+  if (url.username || url.password) {
+    throw new BadRequestException(
+      'API Base URL 不能带用户名/密码，请把凭证填到 API Key',
+    );
+  }
 }

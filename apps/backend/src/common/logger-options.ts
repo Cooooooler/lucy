@@ -147,11 +147,10 @@ export function loggerModuleOptions(config: ConfigService): Params {
         // 默认 req 序列化器记录原始 url（含查询串）：模型 baseUrl 走查询参数时会带着
         // userinfo / token 落盘。过滤与拦截器已统一只取 pathname（见
         // all-exceptions.filter），这里同样剥掉查询串，保持「日志里不出现用户填写的地址」
-        req: (req: { id?: unknown; method?: string; url?: string }) => ({
-          id: req.id,
-          method: req.method,
-          url: (req.url ?? '').split('?')[0],
-        }),
+        req: (req: Parameters<typeof pino.stdSerializers.req>[0]) => {
+          const serialized = pino.stdSerializers.req(req);
+          return { ...serialized, url: (serialized.url ?? '').split('?')[0] };
+        },
       },
       redact: {
         paths: [

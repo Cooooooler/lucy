@@ -136,6 +136,31 @@ describe('OllamaCatalogService', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('地址带 userinfo 时 400 且不外呼（undici 不接受带凭据的 URL）', async () => {
+    await expect(
+      service.list('http://user:pass@localhost:11434'),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('条目数超过上限时 502，不做同步大循环', async () => {
+    fetchMock.mockResolvedValue(
+      okResponse({
+        models: Array.from({ length: 1001 }, (_, index) => ({
+          name: `m${index}`,
+        })),
+      }),
+    );
+
+    const error = await service
+      .list('http://localhost:11434')
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(BadGatewayException);
+    expect((error as BadGatewayException).message).toBe(
+      '该地址返回的模型数量异常，请确认是 Ollama 地址',
+    );
+  });
+
   it('非 2xx 与网络错误都归因为 502，且文案不含主机/栈', async () => {
     fetchMock.mockResolvedValue(new Response('nope', { status: 404 }));
     const notFound = await service
@@ -215,17 +240,16 @@ describe('OllamaCatalogService', () => {
     );
   });
 
-  it('失败日志只记主机：用户填的 baseUrl 可能带 userinfo / 查询串凭证', async () => {
+  it('失败日志只记主机：用户填的 baseUrl 可能带查询串凭证', async () => {
     fetchMock.mockRejectedValue(new Error('boom'));
 
     await service
-      .list('http://user:secret@host.lan:11434/ollama?token=abc')
+      .list('http://host.lan:11434/ollama?token=abc')
       .catch(() => undefined);
 
     const fields = loggerWarn.mock.calls[0][0] as { host: string };
     expect(fields.host).toBe('host.lan');
-    const logged = JSON.stringify(loggerWarn.mock.calls[0]);
-    expect(logged).not.toContain('secret');
-    expect(logged).not.toContain('token');
+    // 原始地址（含查询串）不进日志
+    expect(JSON.stringify(loggerWarn.mock.calls[0])).not.toContain('token');
   });
 });

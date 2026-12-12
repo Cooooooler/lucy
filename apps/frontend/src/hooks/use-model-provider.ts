@@ -271,14 +271,21 @@ const OLLAMA_MODELS_STALE_TIME = 60_000;
 /**
  * 本机 Ollama 模型目录（表单下拉用）。
  *
- * `baseUrl` 为空表示当前不是 ollama 或地址还没填好，此时不发请求；失败不重试——
- * 地址写错时重试只会拖慢表单，用户可手动输入或点刷新。
+ * 「查哪个地址」与「现在要不要查」是两个维度：queryKey 只由 `baseUrl` 决定，`enabled`
+ * 由调用方按下拉是否打开单独控制。二者混在一个入参里会让关闭态的下拉落到空地址那一格
+ * 缓存上——`refetch()` 不看 `enabled`（query-core 的行为），点刷新照样发请求，而
+ * `queryFn` 拿到的 baseUrl 是 undefined。
+ *
+ * 失败不重试：地址写错时重试只会拖慢表单，用户可手动输入或点刷新。
  */
-export function useOllamaModels(baseUrl: string | undefined) {
+export function useOllamaModels(
+  baseUrl: string | undefined,
+  options: { enabled?: boolean } = {},
+) {
   return useQuery({
     queryKey: modelProviderKeys.ollamaModels(baseUrl ?? ''),
     queryFn: () => listOllamaModelsApi(baseUrl as string),
-    enabled: Boolean(baseUrl),
+    enabled: Boolean(baseUrl) && (options.enabled ?? true),
     staleTime: OLLAMA_MODELS_STALE_TIME,
     retry: false,
   });

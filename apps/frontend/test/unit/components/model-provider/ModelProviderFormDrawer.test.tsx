@@ -23,6 +23,7 @@ const mutations = vi.hoisted(() => ({
 // 本机模型目录：按 baseUrl 记录最近一次查询参数，便于断言「什么时候查、查的哪个地址」
 const ollama = vi.hoisted(() => ({
   lastBaseUrl: undefined as string | undefined,
+  lastEnabled: undefined as boolean | undefined,
   refetch: vi.fn(),
   result: {
     data: undefined,
@@ -34,8 +35,13 @@ const ollama = vi.hoisted(() => ({
 vi.mock('@/hooks/use-model-provider', () => ({
   useCreateModelProvider: () => mutations.create,
   useUpdateModelProvider: () => mutations.update,
-  useOllamaModels: (baseUrl: string | undefined) => {
+  // key 只跟地址走，开合单独传给 enabled：两个都记下来，才能钉住「关闭态刷新仍查同一地址」
+  useOllamaModels: (
+    baseUrl: string | undefined,
+    options?: { enabled?: boolean },
+  ) => {
     ollama.lastBaseUrl = baseUrl;
+    ollama.lastEnabled = options?.enabled;
     return { ...ollama.result, refetch: ollama.refetch };
   },
 }));
@@ -85,6 +91,7 @@ describe('ModelProviderFormDrawer', () => {
     mutations.create.isPending = false;
     mutations.update.isPending = false;
     ollama.lastBaseUrl = undefined;
+    ollama.lastEnabled = undefined;
     ollama.result = { data: undefined, isFetching: false, isError: false };
   });
 
@@ -250,16 +257,20 @@ describe('ModelProviderFormDrawer', () => {
     await userEvent.click(screen.getByLabelText('模型类型'));
     await userEvent.click(await screen.findByText('文本嵌入'));
 
-    // 懒加载：地址就绪也不外呼，防抖窗口过去之后依旧没有请求
+    // 懒加载：地址就绪也不外呼（enabled 由「下拉是否打开」决定），防抖窗口过去依旧不查
     await new Promise((resolve) => setTimeout(resolve, 600));
-    expect(ollama.lastBaseUrl).toBeUndefined();
+    expect(ollama.lastEnabled).toBe(false);
+
+    // 关闭态点刷新也查的是同一个地址（key 不被开合切成空地址那一格缓存）
+    await userEvent.click(screen.getByLabelText('重新查询本机模型'));
+    expect(ollama.refetch).toHaveBeenCalled();
+    expect(ollama.lastBaseUrl).toBe('http://localhost:11434');
 
     // 点开下拉才查
     const name = screen.getByLabelText('模型名称');
     await userEvent.click(name);
-    await waitFor(() =>
-      expect(ollama.lastBaseUrl).toBe('http://localhost:11434'),
-    );
+    await waitFor(() => expect(ollama.lastEnabled).toBe(true));
+    expect(ollama.lastBaseUrl).toBe('http://localhost:11434');
 
     await userEvent.type(name, 'bge');
     // 只看渲染出来的选项：rc-select 另有一份隐藏的无障碍列表，文本会重复

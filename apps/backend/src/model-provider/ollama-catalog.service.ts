@@ -29,6 +29,14 @@ const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const NOT_OLLAMA_MESSAGE =
   '该地址返回的不是 Ollama 模型列表，请确认是 Ollama 地址';
 const TOO_LARGE_MESSAGE = '该地址返回的内容过大，请确认是 Ollama 地址';
+const TOO_MANY_MESSAGE = '该地址返回的模型数量异常，请确认是 Ollama 地址';
+
+/** 目录条目上限：真实机器到不了这个量级，超过即视为地址指错服务（也防同步大循环阻塞事件循环） */
+const MAX_MODELS = 1000;
+/** 字段长度上限：模型名/量化级别都是短串，超长只可能是恶意或异常应答 */
+const MAX_NAME_LENGTH = 200;
+const MAX_TEXT_LENGTH = 60;
+const MAX_CAPABILITIES = 16;
 
 /**
  * 本机 Ollama 模型目录：代表单查 `GET {baseUrl}/api/tags`，省掉手打模型名。
@@ -188,6 +196,10 @@ function asText(value: unknown): string | null {
  * 连 name 都取不到的条目直接丢弃（无法用于回填）。
  */
 function mapModels(entries: unknown[]): OllamaModelItemDto[] {
+  // 8MB 的 {"name":"a"} 能有几十万条：只限响应体大小不够，条目数与字段长度同样要有上界
+  if (entries.length > MAX_MODELS) {
+    throw new BadGatewayException(TOO_MANY_MESSAGE);
+  }
   const models: OllamaModelItemDto[] = [];
   for (const entry of entries) {
     if (!entry || typeof entry !== 'object') continue;
@@ -197,7 +209,10 @@ function mapModels(entries: unknown[]): OllamaModelItemDto[] {
       details?: unknown;
       capabilities?: unknown;
     };
-    const name = asText(item.name) ?? asText(item.model);
+    const name = (asText(item.name) ?? asText(item.model))?.slice(
+      0,
+      MAX_NAME_LENGTH,
+    );
     if (!name) continue;
     const details =
       item.details && typeof item.details === 'object'
@@ -211,14 +226,19 @@ function mapModels(entries: unknown[]): OllamaModelItemDto[] {
         ? Math.floor(rawContext)
         : 0;
     const capabilities = Array.isArray(item.capabilities)
-      ? item.capabilities.filter(
-          (cap): cap is string => typeof cap === 'string' && cap.length > 0,
-        )
+      ? item.capabilities
+          .filter(
+            (cap): cap is string => typeof cap === 'string' && cap.length > 0,
+          )
+          .slice(0, MAX_CAPABILITIES)
+          .map((cap) => cap.slice(0, MAX_TEXT_LENGTH))
       : [];
     models.push({
       name,
-      parameterSize: asText(details.parameter_size),
-      quantizationLevel: asText(details.quantization_level),
+      parameterSize:
+        asText(details.parameter_size)?.slice(0, MAX_TEXT_LENGTH) ?? null,
+      quantizationLevel:
+        asText(details.quantization_level)?.slice(0, MAX_TEXT_LENGTH) ?? null,
       contextLength,
       capabilities,
     });
