@@ -330,6 +330,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/model-providers/ollama-models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 查询本机 Ollama 可用模型
+         * @description 代查 GET {baseUrl}/api/tags，供表单下拉。地址与保存/连接同一套策略：私网/回环需服务端放行；取不到时返回错误而不是空列表
+         */
+        get: operations["ModelProviderController_listOllamaModels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/model-providers/{id}": {
         parameters: {
             query?: never;
@@ -717,6 +737,10 @@ export interface components {
             status: "complete" | "aborted" | "failed" | null;
             /** @description 是否被长度截断（done_reason=length，可空） */
             truncated: boolean | null;
+            /** @description 失败错误码（AI 流式错误码；成功消息为空） */
+            errorCode: number | null;
+            /** @description 失败原因（与首轮流式展示一致的用户文案；成功消息为空） */
+            errorMessage: string | null;
             /**
              * Format: date-time
              * @description 创建时间
@@ -862,6 +886,31 @@ export interface components {
         UpdateModelProviderDefaultsDto: {
             /** @description 各模型类型的默认模型（整体替换，未列出的类型视为清除） */
             defaults: components["schemas"]["UpdateModelProviderDefaultItemDto"][];
+        };
+        OllamaModelItemDto: {
+            /** @description 模型名（可直接填入「模型名称」） */
+            name: string;
+            /** @description 参数规模，如 9.7B；取不到时为 null */
+            parameterSize: string | null;
+            /** @description 量化级别，如 Q4_K_M；取不到时为 null */
+            quantizationLevel: string | null;
+            /**
+             * @description 模型自带上下文长度（token），0 表示该 Ollama 版本未提供
+             * @example 262144
+             */
+            contextLength: number;
+            /**
+             * @description Ollama capabilities（completion / embedding / vision / tools …）
+             * @example [
+             *       "completion",
+             *       "tools"
+             *     ]
+             */
+            capabilities: string[];
+        };
+        OllamaModelListDto: {
+            /** @description 本机可用模型。地址不可达或返回非 Ollama 应答时接口直接返回错误，不用空列表掩盖 */
+            models: components["schemas"]["OllamaModelItemDto"][];
         };
         UpdateModelProviderDto: {
             /** @description 模型名称 */
@@ -1717,6 +1766,42 @@ export interface operations {
             };
             /** @description 模型不存在、非属主或类型不匹配 */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ModelProviderController_listOllamaModels: {
+        parameters: {
+            query: {
+                /** @description API Base URL（http/https） */
+                baseUrl: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OllamaModelListDto"];
+                };
+            };
+            /** @description Base URL 非法，或指向未被服务端放行的私网/回环地址 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 地址不可达或返回内容不是 Ollama 的模型列表 */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
