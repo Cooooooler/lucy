@@ -704,15 +704,7 @@ const ChatMessagesArea: FC<{ id: string | undefined }> = ({ id }) => {
                     icon={<OpenAIOutlined />}
                   />
                 </Flex>
-                <Flex align="center">
-                  {/* 用定高细线而非 antd Divider：后者是 inline-block + 相对定位 + em 高度，
-                      在 Flex 行里既不与发送按钮同高，也做不到垂直居中 */}
-                  <span
-                    aria-hidden
-                    className="mx-1 h-5 w-px shrink-0 bg-(--ant-color-border)"
-                  />
-                  {actionNode}
-                </Flex>
+                <Flex align="center">{actionNode}</Flex>
               </Flex>
             );
           }}
