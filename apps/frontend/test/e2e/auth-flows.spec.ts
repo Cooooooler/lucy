@@ -135,8 +135,9 @@ test('401 触发一次单飞刷新并用新 token 重放原请求', async ({ pag
     return route.fulfill(envelope(EMPTY_PAGE));
   });
 
-  await page.goto('/');
-  await expect(page.getByText('用户数')).toBeVisible();
+  // 首页暂时下线，/ 重定向到知识库；这里直接落在知识库，用工具条做「已渲染」判据
+  await page.goto('/knowledge');
+  await expect(page.getByText('新增知识库')).toBeVisible();
   // 会话恢复已完成，用掉第一次刷新
   expect(refreshCalls).toEqual([tokens[0]]);
 

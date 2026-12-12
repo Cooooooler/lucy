@@ -1,5 +1,6 @@
 import { logoutApi } from '@/api/auth';
 import { Route as LayoutRoute } from '@/routes/_layout';
+import { Route as LayoutIndexRoute } from '@/routes/_layout/index';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -58,6 +59,27 @@ describe('routes/_layout', () => {
     // 本测试文件未启用 clearMocks，显式清理，避免用例间串味
     logoutApiMock.mockClear();
     navigateMock.mockClear();
+  });
+
+  it('首页下线：/ 落地重定向到 /knowledge', () => {
+    const indexBeforeLoad = (
+      LayoutIndexRoute as unknown as {
+        options: { beforeLoad?: () => void };
+      }
+    ).options.beforeLoad;
+    expect(typeof indexBeforeLoad).toBe('function');
+
+    // TanStack 的 redirect 以「抛出 Redirect」实现，Redirect 本身是 Response 子类
+    let thrown: unknown;
+    try {
+      indexBeforeLoad?.();
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(Response);
+    expect((thrown as { options?: { to?: string } }).options?.to).toBe(
+      '/knowledge',
+    );
   });
 
   it('导出 Route 带 beforeLoad 守卫', () => {

@@ -1,25 +1,12 @@
-import { PageShell } from '@/components/page-shell';
-import { ProCard, StatisticCard } from '@ant-design/pro-components';
-import { createFileRoute } from '@tanstack/react-router';
+import { createFileRoute, redirect } from '@tanstack/react-router';
 
-const HomeComponent = () => {
-  return (
-    <PageShell>
-      <ProCard gutter={[16, 16]} wrap>
-        <StatisticCard title="用户数" statistic={{ value: 8846 }} />
-        <StatisticCard
-          title="订单量"
-          statistic={{ value: 93, suffix: '/ 天' }}
-        />
-        <StatisticCard
-          title="销售额"
-          statistic={{ value: 8846, prefix: '¥' }}
-        />
-      </ProCard>
-    </PageShell>
-  );
-};
-
+// 首页暂时下线：/ 只是登录后的落地入口，直接转到知识库列表。
+//
+// 保留这条 index 路由而不是删文件：TanStack 文件式路由里 / 只能由它匹配，
+// 删掉后访问 / 会落到默认 404（旧书签、登录回跳都会断）。等首页回来时
+// 把这里换回真正的页面组件即可。
 export const Route = createFileRoute('/_layout/')({
-  component: HomeComponent,
+  beforeLoad: () => {
+    throw redirect({ to: '/knowledge' });
+  },
 });
