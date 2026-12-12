@@ -14,9 +14,11 @@ import {
   useUpdateModelProvider,
   useUpdateModelProviderDefaults,
 } from '@/hooks/use-model-provider.js';
+import { LIST_STALE_TIME, QUERY_GC_TIME } from '@/queryClient';
 import {
   createTestQueryClient,
   createQueryWrapper as createWrapper,
+  readCachePolicy,
 } from '@test/support/query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -82,7 +84,7 @@ describe('use-model-provider', () => {
   });
 
   it('换筛选后切回在 staleTime 内复用缓存，不再请求', async () => {
-    // staleTime 为 3 分钟：切回已看过的筛选直接复用缓存，不重放已加载分页
+    // 新鲜期 = 缓存寿命：切回已看过的筛选直接复用缓存，不重放已加载分页
     api.listModelProvidersApi.mockImplementation(
       (query: { type?: string; cursor?: string } = {}) => {
         if (query.type === 'llm') {
@@ -125,6 +127,25 @@ describe('use-model-provider', () => {
     expect(
       client.getQueryCache().findAll({ queryKey: modelProviderKeys.listAll() }),
     ).toHaveLength(2);
+  });
+
+  it('缓存策略：存活期内永不算过期（staleTime 无穷大），寿命仍有限', async () => {
+    api.listModelProvidersApi.mockResolvedValue(
+      cursorPage([makeModel({ id: 'm1' })], null),
+    );
+    const client = createTestQueryClient();
+    const { result } = renderHook(() => useInfiniteModelProviderList(), {
+      wrapper: createWrapper(client),
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    // 与知识库列表同一策略：新鲜期无穷大（回访不重放）、寿命有界（缓存终会被回收）
+    const policy = readCachePolicy(
+      client,
+      modelProviderKeys.list({ limit: MODEL_PROVIDER_PAGE_SIZE }),
+    );
+    expect(policy.staleTime).toBe(LIST_STALE_TIME);
+    expect(policy.gcTime).toBe(QUERY_GC_TIME);
   });
 
   it('useRefreshModelProviderList 丢弃全部列表缓存并重新加载', async () => {

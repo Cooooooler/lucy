@@ -14,7 +14,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const user = makeUser();
 
-// 与 knowledgeKeys.baseList 同形：前缀 + 过滤参数，且带 3 分钟 staleTime
+// 与 knowledgeKeys.baseList 同形：前缀 + 过滤参数，且新鲜期 = 缓存寿命
 const knowledgeListKey = ['knowledge', 'bases', 'list', { limit: 20 }];
 
 describe('authStore', () => {

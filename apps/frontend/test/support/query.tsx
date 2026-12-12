@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  QueryClient,
+  QueryClientProvider,
+  type QueryKey,
+} from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 
 /**
@@ -13,6 +17,23 @@ export function createTestQueryClient(): QueryClient {
       mutations: { retry: false },
     },
   });
+}
+
+/**
+ * 读出某条查询在缓存里的实际策略（`staleTime` / `gcTime`）。
+ *
+ * `Query.options` 的公开类型不含这两项，但运行时由 observer 选项合并而来；要断言缓存
+ * 策略只能从这里读。查询不在缓存里时返回空对象（断言会因此失败，不会因为两侧都是
+ * undefined 而误绿）。
+ */
+export function readCachePolicy(
+  client: QueryClient,
+  queryKey: QueryKey,
+): { staleTime?: number; gcTime?: number } {
+  return (client.getQueryCache().find({ queryKey })?.options ?? {}) as {
+    staleTime?: number;
+    gcTime?: number;
+  };
 }
 
 /**

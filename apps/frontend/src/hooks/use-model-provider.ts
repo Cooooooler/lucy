@@ -15,6 +15,7 @@ import type {
   ModelProviderVendor,
   UpdateModelProviderRequest,
 } from '@/api/types';
+import { LIST_STALE_TIME, QUERY_GC_TIME } from '@/queryClient';
 import type { ModelProviderListQuery } from '@lucy/shared';
 import {
   type QueryClient,
@@ -177,8 +178,9 @@ async function rollbackAndRevalidate(
 /**
  * 游标分页模型列表（无限滚动）。
  *
- * `staleTime: 3 分钟`：3 分钟内视为新鲜，重新进入页面直接复用缓存、不重放已加载分页。
- * gcTime 继承基础配置（5 分钟）：离开页面后缓存短期保留，回来仍可命中。
+ * `staleTime` 取 `LIST_STALE_TIME`（缓存存活期内永不过期）、`gcTime` 取 `QUERY_GC_TIME`：
+ * 回访要么直接复用已加载分页，要么缓存已被回收、只取第一页，不会有「还活着但已过期」
+ * 而把分页串行重放一遍的窗口（理由见两个常量的说明）。
  */
 export function useInfiniteModelProviderList(
   filter: ModelProviderListFilter = {},
@@ -195,7 +197,8 @@ export function useInfiniteModelProviderList(
       }),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
-    staleTime: 3 * 60 * 1000,
+    staleTime: LIST_STALE_TIME,
+    gcTime: QUERY_GC_TIME,
     enabled,
   });
 }
