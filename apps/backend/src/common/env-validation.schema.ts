@@ -127,6 +127,13 @@ export const envValidationSchema = Joi.object({
   // `localhost` / `127.0.0.1` 写进来。
   // 逐条校验格式：写成 `http://vllm.lan` 或 `vllm.lan:8000` 会被解析时静默丢弃，
   // 表现为「明明配了白名单还是被拒」，故在启动期直接拦下。
+  // 全局开关：一次放行所有私网/回环出站地址（localhost、192.168/10.x 等），
+  // 省掉逐台维护白名单。链路本地（169.254/云元数据）在任何策略下仍然拒绝，
+  // 详见 base-url-guard 的 BaseUrlPolicy。放行面是「用户可自由填写的 baseUrl」，
+  // 开启即等于把服务端当作内网跳板，自托管/本地模型场景才打开；缺省关闭由
+  // OutboundAllowlistModule 的 `=== true` 承担（本文件约定：新增项不设 default）。
+  // allow('')：compose 模板里的 `OUTBOUND_ALLOW_PRIVATE=` 空值不能被判成非法而启动失败
+  OUTBOUND_ALLOW_PRIVATE: Joi.boolean().allow('').optional(),
   OUTBOUND_ALLOW_PRIVATE_HOSTS: Joi.string()
     .allow('')
     .custom((value: string, helpers) => {

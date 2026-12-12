@@ -142,6 +142,55 @@ describe('useChatStream', () => {
     });
   });
 
+  it('历史失败消息按落库错误码/文案复现首轮那句提示（不再回落笼统「生成失败」）', async () => {
+    mockConversation([
+      {
+        id: 'm1',
+        role: 'ai',
+        content: '',
+        status: 'failed',
+        errorCode: ErrorCode.AI_BASE_URL_BLOCKED,
+        errorMessage:
+          'API Base URL 指向私网/回环地址，该主机未被服务端放行；请改用公网地址或联系管理员',
+      },
+      {
+        id: 'm2',
+        role: 'ai',
+        content: '半截',
+        status: 'failed',
+        errorCode: ErrorCode.AI_GENERATE_FAILED,
+        errorMessage: '生成失败',
+      },
+      {
+        id: 'm3',
+        role: 'ai',
+        content: '半截',
+        status: 'aborted',
+        errorCode: ErrorCode.AI_GENERATE_ABORTED,
+        errorMessage: '生成中断',
+      },
+    ]);
+    const { result } = renderHook(() => useChatStream('c1'), {
+      wrapper: createWrapper(),
+    });
+    await waitFor(() => expect(result.current.messages).toHaveLength(3));
+    // 未知码（动态文案）：透传落库 message
+    expect(result.current.messages[0]).toMatchObject({
+      error:
+        'API Base URL 指向私网/回环地址，该主机未被服务端放行；请改用公网地址或联系管理员',
+      errorCode: ErrorCode.AI_BASE_URL_BLOCKED,
+    });
+    // 已知码：与流式期同一张映射表（后端 message 更笼统，按码覆盖）
+    expect(result.current.messages[1]).toMatchObject({
+      error: '生成失败，请稍后重试',
+      errorCode: ErrorCode.AI_GENERATE_FAILED,
+    });
+    expect(result.current.messages[2]).toMatchObject({
+      error: '生成中断',
+      errorCode: ErrorCode.AI_GENERATE_ABORTED,
+    });
+  });
+
   it('send 追加 user/ai 并消费 delta 累积内容，done 结束', async () => {
     mocks.createStreamRequest.mockReturnValue(
       mockStreamRequest(() => streamOf([delta('你'), delta('好'), done()])),

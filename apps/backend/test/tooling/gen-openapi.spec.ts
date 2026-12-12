@@ -221,6 +221,8 @@ describe('gen-openapi', () => {
         'thinking',
         'status',
         'truncated',
+        'errorCode',
+        'errorMessage',
         'createdAt',
       ].sort(),
     );

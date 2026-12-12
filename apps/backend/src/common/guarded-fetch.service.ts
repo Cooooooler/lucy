@@ -1,9 +1,9 @@
 import { Inject, Injectable, type OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AppLogger } from './app-logger.service.js';
-import { publicOnlyBaseUrlPolicy } from './base-url-guard.js';
+import type { BaseUrlPolicy } from './base-url-guard.js';
 import { createGuardedFetch, type GuardedFetch } from './guarded-fetch.js';
-import { OUTBOUND_PRIVATE_HOST_ALLOWLIST } from './outbound-allowlist.js';
+import { OUTBOUND_USER_BASE_URL_POLICY } from './outbound-allowlist.js';
 import { ShutdownService } from './shutdown.service.js';
 
 /** 正整数配置读取：非法/缺失返回 undefined，交回 undici 默认值 */
@@ -20,14 +20,15 @@ const FORCE_EXIT_RESERVE_MS = 1000;
  * 允许私网/回环的出站 fetch：只给服务端自配的 tokenizer 地址使用
  * （`OLLAMA_BASE_URL` 属受信配置）。
  * 名字带显式语义，避免新消费方默认继承最宽松的策略——用户可填写的模型 baseUrl
- * 一律走 PUBLIC_ONLY。
+ * 一律走 PUBLIC_ONLY（它是否放行私网由 `OUTBOUND_ALLOW_PRIVATE` 决定）。
  */
 export const OUTBOUND_FETCH_ALLOW_PRIVATE = Symbol(
   'OUTBOUND_FETCH_ALLOW_PRIVATE',
 );
 /**
- * 只允许公网 + `OUTBOUND_ALLOW_PRIVATE_HOSTS` 白名单的出站 fetch：
- * 所有模型供应商（含 ollama）共用，用户可自由填写的 baseUrl 不整体豁免私网。
+ * 用户可填写 baseUrl 的出站 fetch：默认只许公网 + `OUTBOUND_ALLOW_PRIVATE_HOSTS`
+ * 白名单，`OUTBOUND_ALLOW_PRIVATE=true` 时整体放行私网/回环（链路本地/云元数据始终拦）。
+ * 所有模型供应商（含 ollama）共用这一条策略。
  */
 export const OUTBOUND_FETCH_PUBLIC_ONLY = Symbol('OUTBOUND_FETCH_PUBLIC_ONLY');
 
@@ -44,9 +45,10 @@ interface GuardedPool {
  * 等所有出站路径复用同一套校验与连接池，停机时由 Nest 统一关闭。
  *
  * 地址策略按**用途**分成两个池（策略在 undici lookup 里固化，无法按请求切换）：
- * - `fetch`：私网/回环放行，只给服务端自配的 tokenizer 地址用；
- * - `publicOnlyFetch`：只许公网，所有模型供应商（含 ollama）共用；
- *   `OUTBOUND_ALLOW_PRIVATE_HOSTS` 是显式白名单（见 `BaseUrlPolicy`）。
+ * - `fetch`：无条件放行私网/回环，只给服务端自配的 tokenizer 地址用；
+ * - `publicOnlyFetch`：所有模型供应商（含 ollama）共用，默认只许公网，私网靠
+ *   `OUTBOUND_ALLOW_PRIVATE_HOSTS` 白名单或 `OUTBOUND_ALLOW_PRIVATE` 全局开关放行
+ *   （见 `BaseUrlPolicy` 与 `OutboundAllowlistModule`）。
  * 两个池共用 `OUTBOUND_*` 连接池参数，各自持有一份 undici Agent。
  */
 @Injectable()
@@ -57,8 +59,8 @@ export class GuardedFetchService implements OnApplicationShutdown {
 
   constructor(
     config: ConfigService,
-    @Inject(OUTBOUND_PRIVATE_HOST_ALLOWLIST)
-    allowedPrivateHosts: ReadonlySet<string>,
+    @Inject(OUTBOUND_USER_BASE_URL_POLICY)
+    userBaseUrlPolicy: BaseUrlPolicy,
     private readonly logger: AppLogger,
     private readonly shutdown: ShutdownService,
   ) {
@@ -70,11 +72,20 @@ export class GuardedFetchService implements OnApplicationShutdown {
       ...poolOptions,
       policy: { allowPrivateHosts: true },
     });
+    // 全局开关是安全相关的配置漂移：启动时留一条痕迹，事后能从日志判断
+    // 「这次出网为什么被放行」，不必回溯 .env
+    if (userBaseUrlPolicy.allowPrivateHosts) {
+      this.logger.warnWith(
+        { allowlistSize: userBaseUrlPolicy.allowedPrivateHosts?.size ?? 0 },
+        '出站私网放行已全局开启（OUTBOUND_ALLOW_PRIVATE）：链路本地/云元数据仍拒绝',
+        GuardedFetchService.name,
+      );
+    }
     // 白名单是全局的：命中时按 host 去重写一条审计日志，避免每个请求刷屏
     const reportedAllowlistHosts = new Set<string>();
     this.publicOnly = createGuardedFetch({
       ...poolOptions,
-      policy: publicOnlyBaseUrlPolicy(allowedPrivateHosts),
+      policy: userBaseUrlPolicy,
       onAllowlistedHost: (host) => {
         if (reportedAllowlistHosts.has(`host:${host}`)) return;
         reportedAllowlistHosts.add(`host:${host}`);
@@ -105,7 +116,7 @@ export class GuardedFetchService implements OnApplicationShutdown {
     return this.privateAllowed.fetch;
   }
 
-  /** 注入给模型供应商 SDK 的 `fetch`（只许公网 + 显式白名单，含 ollama） */
+  /** 注入给模型供应商 SDK 的 `fetch`（公网 + 白名单/全局开关放行的私网，含 ollama） */
   get publicOnlyFetch(): typeof fetch {
     return this.publicOnly.fetch;
   }

@@ -268,6 +268,38 @@ describe('ModelProvider CRUD & connection test (e2e)', () => {
       .expect(201);
   });
 
+  it('GET /ollama-models：静态路由先于 :id，坏地址/缺参 400、放行但不可达 502 (#164)', async () => {
+    // 路由若被 `@Get(':id')` 抢先，`ollama-models` 会被 UUID 校验判成 400；
+    // 断言 502 才能证明请求真的落到了目录接口
+    const unreachable = await request(server)
+      .get('/v1/model-providers/ollama-models')
+      .query({ baseUrl: 'http://127.0.0.1:1' })
+      .set('Authorization', `Bearer ${token}`)
+      .expect(502);
+    expect((unreachable.body as { message: string }).message).toContain(
+      'Ollama',
+    );
+
+    // 未放行私网：与保存期同一判据
+    await request(server)
+      .get('/v1/model-providers/ollama-models')
+      .query({ baseUrl: 'http://10.0.0.5:11434' })
+      .set('Authorization', `Bearer ${token}`)
+      .expect(400);
+
+    // query DTO 与保存共用 @IsApiBaseUrl()
+    await request(server)
+      .get('/v1/model-providers/ollama-models')
+      .query({ baseUrl: 'not-a-url' })
+      .set('Authorization', `Bearer ${token}`)
+      .expect(400);
+
+    await request(server)
+      .get('/v1/model-providers/ollama-models')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(400);
+  });
+
   it('连接测试：不支持的类型返回 ok=false', async () => {
     const res = await request(server)
       .post('/v1/model-providers')

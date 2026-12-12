@@ -4,6 +4,7 @@ import {
 } from '@/common/base-url-blocked.error.js';
 import {
   assertBaseUrlHostAllowed,
+  publicOnlyBaseUrlPolicy,
   resolveAllowedAddresses,
   type BaseUrlPolicy,
 } from '@/common/base-url-guard.js';
@@ -60,6 +61,56 @@ describe('assertBaseUrlHostAllowed（放行私网的策略）', () => {
     expect(() => assertBaseUrlHostAllowed(url, permissive)).toThrow(
       BaseUrlBlockedError,
     );
+  });
+});
+
+describe('publicOnlyBaseUrlPolicy（用户可填 baseUrl 的策略合成）', () => {
+  it.each([
+    ['回环 IPv4', 'http://127.0.0.1:11434/v1'],
+    ['localhost 主机名', 'http://localhost:11434/v1'],
+    ['10/8 私网', 'http://10.0.0.5/v1'],
+    ['192.168/16 私网', 'http://192.168.1.10:8080/v1'],
+    ['IPv6 ULA', 'http://[fc00::1]/'],
+  ])('OUTBOUND_ALLOW_PRIVATE 打开即整体放行：%s', (_label, url) => {
+    const opened = publicOnlyBaseUrlPolicy(undefined, {
+      allowPrivateHosts: true,
+    });
+    expect(() => assertBaseUrlHostAllowed(url, opened)).not.toThrow();
+  });
+
+  it('全局开关也不解除链路本地/云元数据拦截', () => {
+    const opened = publicOnlyBaseUrlPolicy(undefined, {
+      allowPrivateHosts: true,
+    });
+    expect(() =>
+      assertBaseUrlHostAllowed(
+        'http://169.254.169.254/latest/meta-data',
+        opened,
+      ),
+    ).toThrow(BaseUrlBlockedError);
+    expect(() =>
+      assertBaseUrlHostAllowed(
+        'http://metadata.google.internal/computeMetadata/v1/',
+        opened,
+      ),
+    ).toThrow(BaseUrlBlockedError);
+  });
+
+  it('开关缺省关闭：行为与显式 false 一致（白名单仍单独生效）', () => {
+    expect(publicOnlyBaseUrlPolicy()).toEqual({
+      allowPrivateHosts: false,
+      allowedPrivateHosts: undefined,
+    });
+    const allowlisted = publicOnlyBaseUrlPolicy(
+      parsePrivateHostAllowlist('vllm.lan'),
+    );
+    expect(allowlisted.allowPrivateHosts).toBe(false);
+    expect(() =>
+      assertBaseUrlHostAllowed('http://vllm.lan:8000/v1', allowlisted),
+    ).not.toThrow();
+    expect(() =>
+      assertBaseUrlHostAllowed('http://192.168.1.10:8000/v1', allowlisted),
+    ).toThrow(BaseUrlPrivateAddressError);
   });
 });
 

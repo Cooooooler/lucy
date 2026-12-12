@@ -73,8 +73,9 @@ export class ModelClientFactory {
   // 不会命中旧凭证/旧地址；provider 删除后条目由容量淘汰兜底。
   private readonly chatCache = new Map<string, BaseChatModel>();
   private readonly maxChatCacheEntries = 50;
-  // 出站请求统一走带 SSRF 校验的 fetch：所有 vendor（含 ollama）都只许公网，
-  // 私网地址仅按 `OUTBOUND_ALLOW_PRIVATE_HOSTS` 显式放行——与保存校验同源。
+  // 出站请求统一走带 SSRF 校验的 fetch：所有 vendor（含 ollama）默认只许公网，
+  // 私网地址由 `OUTBOUND_ALLOW_PRIVATE_HOSTS` 白名单或 `OUTBOUND_ALLOW_PRIVATE`
+  // 全局开关放行——与保存校验同源。
   // 连接池生命周期由 GuardedFetchService 管理，这里只依赖函数本身
   private readonly publicOnlyFetch: typeof fetch;
 

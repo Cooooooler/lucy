@@ -11,7 +11,6 @@ import {
   IsEnum,
   IsInt,
   IsString,
-  IsUrl,
   Max,
   MaxLength,
   Min,
@@ -23,6 +22,7 @@ import {
   ModelProviderType,
   ModelProviderVendor,
 } from '../entities/model-provider.entity.js';
+import { IsApiBaseUrl } from './api-base-url.decorator.js';
 
 /**
  * 创建模型供应商。
@@ -57,18 +57,8 @@ export class CreateModelProviderDto {
     description: 'API Base URL（http/https）',
     maxLength: MODEL_BASE_URL_MAX_LENGTH,
   })
-  // require_tld: false —— validator.js 默认要求主机名带 TLD，会拒掉 Ollama 的
-  // `http://localhost:11434`（IP 主机名不受该开关影响，故 `127.0.0.1` 本来就能过）。
-  // 供应商地址允许本地/内网主机，这里只约束协议与形态。
-  @IsUrl(
-    {
-      protocols: ['http', 'https'],
-      require_protocol: true,
-      require_tld: false,
-    },
-    { message: 'API Base URL 必须是 http/https 协议的合法地址' },
-  )
-  @MaxLength(MODEL_BASE_URL_MAX_LENGTH)
+  // 校验口径与目录查询共用（见 api-base-url.decorator.ts）
+  @IsApiBaseUrl()
   baseUrl: string;
 
   // 不写 Swagger 的 `default`：openapi-typescript 的 defaultNonNullable 会把带 default 的属性

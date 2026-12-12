@@ -95,8 +95,8 @@ export interface GuardedFetchOptions {
  *
  * 策略在**构造时**固化，同一条 keep-alive 连接不应在两种策略间切换。
  * `GuardedFetchService` 建两个池：模型侧（所有 vendor 含 ollama）统一用
- * publicOnly（私网需 `OUTBOUND_ALLOW_PRIVATE_HOSTS`），private 池只给服务端
- * 自配的 tokenizer 地址。
+ * publicOnly（私网靠 `OUTBOUND_ALLOW_PRIVATE_HOSTS` 白名单或
+ * `OUTBOUND_ALLOW_PRIVATE` 全局开关），private 池只给服务端自配的 tokenizer 地址。
  *
  * 以函数形式注入各 SDK 的 `fetch` 选项（OpenAI/Anthropic/Ollama 均支持）。
  */

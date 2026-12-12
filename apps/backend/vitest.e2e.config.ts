@@ -75,6 +75,9 @@ export default defineConfig({
       // 模型 baseUrl 的私网/回环一律需显式放行（含 ollama）；e2e 要连本地假地址，
       // 这里给出与生产同一条配置路径。
       OUTBOUND_ALLOW_PRIVATE_HOSTS: '127.0.0.1,localhost,192.168.1.10',
+      // 钉死为关闭：开发者本机 .env 若开了全局私网开关，用例里「白名单之外一律 400」
+      // 的断言会失效（test.env 优先于 .env）
+      OUTBOUND_ALLOW_PRIVATE: 'false',
     },
     testTimeout: 30000,
     hookTimeout: 30000,

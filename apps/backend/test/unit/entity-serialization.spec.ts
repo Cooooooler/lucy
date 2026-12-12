@@ -81,6 +81,8 @@ const ALLOWED_OUTBOUND_KEYS: Record<string, readonly string[]> = {
     'thinking',
     'status',
     'truncated',
+    'errorCode',
+    'errorMessage',
     'createdAt',
   ],
   BackendFileEntity: [

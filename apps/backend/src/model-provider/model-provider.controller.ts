@@ -35,10 +35,15 @@ import {
   ModelProviderListResultDto,
 } from './dto/model-provider-list-result.dto.js';
 import { ModelProviderTestResultDto } from './dto/model-provider-test-result.dto.js';
+import {
+  OllamaModelListDto,
+  OllamaModelListQueryDto,
+} from './dto/ollama-model-list.dto.js';
 import { UpdateModelProviderDto } from './dto/update-model-provider.dto.js';
 import { ModelConnectionService } from './model-connection.service.js';
 import { ModelProviderDefaultsService } from './model-provider-defaults.service.js';
 import { ModelProviderService } from './model-provider.service.js';
+import { OllamaCatalogService } from './ollama-catalog.service.js';
 
 @ApiTags('model-provider')
 @ApiBearerAuth()
@@ -52,6 +57,8 @@ export class ModelProviderController {
     private readonly defaults: ModelProviderDefaultsService,
     // 连接测试会真实发起外部调用，与元信息 CRUD 分属两件事，控制器分别注入
     private readonly connection: ModelConnectionService,
+    // 本机 Ollama 模型目录同样是外呼，不是 CRUD
+    private readonly ollama: OllamaCatalogService,
   ) {}
 
   @Post()
@@ -101,6 +108,33 @@ export class ModelProviderController {
     @Body() dto: UpdateModelProviderDefaultsDto,
   ): Promise<ModelProviderDefaultsDto> {
     return this.defaults.replace(user.userId, dto);
+  }
+
+  // 同样是静态路径，必须声明在 `:id` 之前
+  @Get('ollama-models')
+  // 端点级收紧：每次调用都会向用户填写的地址发起一次外呼（默认最长 15s）。
+  // 与连接测试同属「外呼放大器」，但下拉自动加载要留出切换地址/刷新的余量，取 10/分钟。
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiOperation({
+    summary: '查询本机 Ollama 可用模型',
+    description:
+      '代查 GET {baseUrl}/api/tags，供表单下拉。地址与保存/连接同一套策略：私网/回环需服务端放行；取不到时返回错误而不是空列表',
+  })
+  @ApiResponse({ status: 200, type: OllamaModelListDto })
+  @ApiResponse({
+    status: 400,
+    description: 'Base URL 非法，或指向未被服务端放行的私网/回环地址',
+  })
+  @ApiResponse({
+    status: 502,
+    description: '地址不可达或返回内容不是 Ollama 的模型列表',
+  })
+  @ApiResponse({ status: 504, description: '向该地址发起的外呼超时' })
+  listOllamaModels(
+    @CurrentUser() user: CurrentUserPayload,
+    @Query() query: OllamaModelListQueryDto,
+  ): Promise<OllamaModelListDto> {
+    return this.ollama.list(query.baseUrl, user.userId);
   }
 
   @Get(':id')

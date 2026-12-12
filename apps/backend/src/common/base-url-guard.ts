@@ -22,11 +22,13 @@ const BLOCKED_MESSAGE =
 /**
  * 出站地址策略。
  *
- * 模型供应商的 baseUrl 由认证用户自由填写，任何 vendor（包括 ollama）都不整体放行
- * 私网：只能通过运维侧的 `OUTBOUND_ALLOW_PRIVATE_HOSTS` 显式列出主机名或 IP 字面量。
- * 本地/LAN 的 Ollama 走同一条白名单路径（见 `.env.example`）。
+ * 模型供应商的 baseUrl 由认证用户自由填写，任何 vendor（包括 ollama）默认都不放行
+ * 私网，只有两条运维侧出口：`OUTBOUND_ALLOW_PRIVATE_HOSTS` 显式列出主机名/IP 字面量，
+ * 或 `OUTBOUND_ALLOW_PRIVATE=true` 整体放行（自托管/本地模型场景，见 `.env.example`）。
+ * 本地/LAN 的 Ollama 两条路径都适用。
  *
- * `allowedPrivateHosts` 只解除「私网/回环」限制，链路本地/云元数据始终拦截。
+ * `allowPrivateHosts` / `allowedPrivateHosts` 只解除「私网/回环」限制，
+ * 链路本地/云元数据始终拦截。
  *
  * ⚠️ 白名单按主机名匹配、不含端口：放行 `vllm.lan` 等于放行该主机的所有端口
  * （undici lookup 只拿到主机名，连接期无法按 host:port 判定）。
@@ -39,15 +41,20 @@ export interface BaseUrlPolicy {
 }
 
 /**
- * 用户可填写 baseUrl 的统一策略：只许公网 + 运维显式白名单。
+ * 用户可填写 baseUrl 的统一策略：默认只许公网 + 运维显式白名单；
+ * `allowPrivateHosts`（`OUTBOUND_ALLOW_PRIVATE=true`）打开时整体放行私网/回环。
  *
  * 保存校验与连接池都从这里取，避免两处各自拼字面量导致策略漂移；
  * 策略已与 vendor 无关（ollama 同样受约束）。
  */
 export function publicOnlyBaseUrlPolicy(
   allowedPrivateHosts?: ReadonlySet<string>,
+  options: { allowPrivateHosts?: boolean } = {},
 ): BaseUrlPolicy {
-  return { allowPrivateHosts: false, allowedPrivateHosts };
+  return {
+    allowPrivateHosts: options.allowPrivateHosts === true,
+    allowedPrivateHosts,
+  };
 }
 
 /** DNS 解析得到的地址（family 收窄为 4/6，供连接期 lookup 原样回传） */

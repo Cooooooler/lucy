@@ -65,3 +65,6 @@ export type ModelProviderDefaults =
   components['schemas']['ModelProviderDefaultsDto'];
 export type UpdateModelProviderDefaultsRequest =
   components['schemas']['UpdateModelProviderDefaultsDto'];
+// 本机 Ollama 模型目录：表单下拉用，字段由后端从 /api/tags 归一而来
+export type OllamaModel = components['schemas']['OllamaModelItemDto'];
+export type OllamaModelList = components['schemas']['OllamaModelListDto'];

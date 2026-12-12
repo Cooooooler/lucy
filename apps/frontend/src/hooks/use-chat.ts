@@ -11,11 +11,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { conversationListAll, useConversation } from './use-ai';
 
 // Message.thinking 为 string | null，ChatMessage 重新声明为可选 string，故用 Omit 剔除后重定义，避免类型冲突；
-// truncated 同理：后端允许 null，归一化为可选 boolean
-export interface ChatMessage extends Omit<Message, 'thinking' | 'truncated'> {
+// truncated 同理：后端允许 null，归一化为可选 boolean；errorCode/errorMessage 在下面重新声明
+// （UI 只消费归一后的 error 文案与可选码）
+export interface ChatMessage extends Omit<
+  Message,
+  'thinking' | 'truncated' | 'errorCode' | 'errorMessage'
+> {
   streaming?: boolean;
   error?: string;
   errorCode?: number;
+  errorMessage?: string;
   thinking?: string;
   truncated?: boolean;
 }
@@ -40,11 +45,15 @@ const SSE_ERROR_TEXT: Partial<Record<ErrorCodeValue, string>> = {
 const sseErrorText = (code: number, fallback: string): string =>
   SSE_ERROR_TEXT[code as ErrorCodeValue] ?? fallback;
 
-// ai 消息的 failed/aborted 状态映射为错误文案，其余状态返回 undefined（无错误）
+// ai 消息的 failed/aborted 状态映射为错误文案，其余状态返回 undefined（无错误）。
+// 历史必须与首轮流式同一句话：落库的 errorCode 走同一张 SSE 映射表，未知码（凭证 /
+// Base URL 守卫等动态文案）回退落库 message；本功能上线前的存量行没有两项，保留原兜底。
 const getAiStatusText = (m: Message) => {
   if (m.role !== 'ai') return undefined;
   if (m.status !== 'failed' && m.status !== 'aborted') return undefined;
-  return m.status === 'failed' ? '生成失败' : '生成中断';
+  const fallback = m.status === 'failed' ? '生成失败' : '生成中断';
+  if (m.errorCode === null || m.errorCode === undefined) return fallback;
+  return sseErrorText(m.errorCode, m.errorMessage ?? fallback);
 };
 
 // 服务端消息 → UI 消息：补 error 文案；后端 thinking 允许 null（DB nullable），
@@ -53,6 +62,9 @@ const toChatMessage = (m: Message): ChatMessage => ({
   ...m,
   thinking: m.thinking ?? undefined,
   truncated: m.truncated ?? undefined,
+  // 同上：DB nullable → UI 可选
+  errorCode: m.errorCode ?? undefined,
+  errorMessage: m.errorMessage ?? undefined,
   error: getAiStatusText(m),
 });
 

@@ -1,5 +1,6 @@
 import { createValidationPipe } from '@/common/validation-pipe.js';
 import { CreateModelProviderDto } from '@/model-provider/dto/create-model-provider.dto.js';
+import { OllamaModelListQueryDto } from '@/model-provider/dto/ollama-model-list.dto.js';
 import { UpdateModelProviderDto } from '@/model-provider/dto/update-model-provider.dto.js';
 import {
   ModelProviderType,
@@ -19,6 +20,31 @@ const valid = {
   contextLength: 128000,
   apiKey: 'sk-secret',
 };
+
+describe('OllamaModelListQueryDto', () => {
+  // 本地 Ollama 是本功能的主要用法：require_tld:false 一旦漏写，localhost 会被 400 掉
+  it('接受 http://localhost:11434（本地 Ollama）', async () => {
+    expect(
+      await validate(
+        plainToInstance(OllamaModelListQueryDto, {
+          baseUrl: 'http://localhost:11434',
+        }),
+      ),
+    ).toHaveLength(0);
+  });
+
+  it('拒绝非 http/https 与超长地址', async () => {
+    for (const baseUrl of [
+      'not-a-url',
+      'ftp://localhost:11434',
+      `http://host/${'a'.repeat(1000)}`,
+    ]) {
+      expect(
+        await validate(plainToInstance(OllamaModelListQueryDto, { baseUrl })),
+      ).not.toHaveLength(0);
+    }
+  });
+});
 
 describe('CreateModelProviderDto', () => {
   it('合法输入通过', async () => {

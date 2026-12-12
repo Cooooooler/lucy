@@ -80,6 +80,25 @@ export class Message {
   @Column({ type: 'boolean', nullable: true })
   truncated: boolean | null;
 
+  // 失败归因持久化：错误码 + 用户可见文案。首轮流式展示与刷新后的历史必须同一句话，
+  // 只存文案不够——前端按码覆盖文案（超时/限流等），只存码也不够——凭证与 Base URL
+  // 守卫的文案是服务端动态生成的。两者都落库，历史才能复现首轮那一条。
+  @ApiPropertyOptional({
+    description: '失败错误码（AI 流式错误码；成功消息为空）',
+    type: Number,
+    nullable: true,
+  })
+  @Column({ name: 'error_code', type: 'int', nullable: true })
+  errorCode: number | null;
+
+  @ApiPropertyOptional({
+    description: '失败原因（与首轮流式展示一致的用户文案；成功消息为空）',
+    type: String,
+    nullable: true,
+  })
+  @Column({ name: 'error_message', type: 'text', nullable: true })
+  errorMessage: string | null;
+
   @ApiProperty({ description: '创建时间' })
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;

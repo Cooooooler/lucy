@@ -7,6 +7,7 @@ vi.mock('@/common/guarded-fetch.js', () => ({
 }));
 
 import type { AppLogger } from '@/common/app-logger.service.js';
+import type { BaseUrlPolicy } from '@/common/base-url-guard.js';
 import { GuardedFetchService } from '@/common/guarded-fetch.service.js';
 import type { ShutdownService } from '@/common/shutdown.service.js';
 
@@ -37,10 +38,19 @@ describe('GuardedFetchService', () => {
 
   afterEach(() => vi.useRealTimers());
 
+  /** 与 OutboundAllowlistModule 同形的策略对象：白名单 + 全局私网开关 */
+  const userPolicy = (
+    hosts: readonly string[] = [],
+    allowPrivateHosts = false,
+  ): BaseUrlPolicy => ({
+    allowPrivateHosts,
+    allowedPrivateHosts: new Set(hosts),
+  });
+
   const build = (
     config = new ConfigService({}),
-    allowlist: ReadonlySet<string> = new Set(),
-  ) => new GuardedFetchService(config, allowlist, logger, shutdown);
+    policy: BaseUrlPolicy = userPolicy(),
+  ) => new GuardedFetchService(config, policy, logger, shutdown);
 
   it('按厂商用途建两个池，并把 OUTBOUND_* 参数传给两者', () => {
     const service = build(
@@ -69,7 +79,7 @@ describe('GuardedFetchService', () => {
   });
 
   it('已解析的私网白名单透传给仅公网池（由 OutboundAllowlistModule 统一解析）', () => {
-    build(new ConfigService({}), new Set(['vllm.lan', '192.168.1.20']));
+    build(new ConfigService({}), userPolicy(['vllm.lan', '192.168.1.20']));
 
     expect(createGuardedFetchMock).toHaveBeenNthCalledWith(
       2,
@@ -105,6 +115,33 @@ describe('GuardedFetchService', () => {
     expect(loggerWarnWith).toHaveBeenCalledWith(
       { address: '192.168.1.20' },
       '出站命中全局私网白名单',
+      GuardedFetchService.name,
+    );
+  });
+
+  it('OUTBOUND_ALLOW_PRIVATE 打开：仅公网池也放行私网，并在启动时留一条 warn 痕迹', () => {
+    build(new ConfigService({}), userPolicy([], true));
+
+    expect(createGuardedFetchMock).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        policy: { allowPrivateHosts: true, allowedPrivateHosts: new Set() },
+      }),
+    );
+    // 安全相关的配置漂移：事后可以从日志判断「这次出网为什么被放行」
+    expect(loggerWarnWith).toHaveBeenCalledWith(
+      { allowlistSize: 0 },
+      expect.stringContaining('OUTBOUND_ALLOW_PRIVATE'),
+      GuardedFetchService.name,
+    );
+  });
+
+  it('全局开关关闭时不写那条放行留痕（默认安静）', () => {
+    build(new ConfigService({}), userPolicy(['vllm.lan']));
+
+    expect(loggerWarnWith).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.stringContaining('OUTBOUND_ALLOW_PRIVATE'),
       GuardedFetchService.name,
     );
   });

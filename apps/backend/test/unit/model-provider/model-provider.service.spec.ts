@@ -1,5 +1,5 @@
 import { AppLogger } from '@/common/app-logger.service.js';
-import { OUTBOUND_PRIVATE_HOST_ALLOWLIST } from '@/common/outbound-allowlist.js';
+import { OUTBOUND_USER_BASE_URL_POLICY } from '@/common/outbound-allowlist.js';
 import { PaginationModule } from '@/common/pagination/pagination.module.js';
 import { RERANK_REFERENCE_PORT } from '@/common/ports/rerank-reference.port.js';
 import { ApiKeyCipher } from '@/model-provider/api-key-cipher.service.js';
@@ -55,6 +55,7 @@ describe('ModelProviderService', () => {
 
   const buildService = async (
     allowlist: readonly string[] = [],
+    allowPrivateHosts = false,
   ): Promise<ModelProviderService> => {
     const moduleRef = await Test.createTestingModule({
       // KeysetPaginator 走与生产一致的模块路径（验证 PaginationModule 真的导出它）
@@ -67,8 +68,11 @@ describe('ModelProviderService', () => {
         { provide: ModelProviderDefaultsService, useValue: defaults },
         { provide: RERANK_REFERENCE_PORT, useValue: rerankReferences },
         {
-          provide: OUTBOUND_PRIVATE_HOST_ALLOWLIST,
-          useValue: new Set(allowlist),
+          provide: OUTBOUND_USER_BASE_URL_POLICY,
+          useValue: {
+            allowPrivateHosts,
+            allowedPrivateHosts: new Set(allowlist),
+          },
         },
       ],
     }).compile();
@@ -293,6 +297,41 @@ describe('ModelProviderService', () => {
         baseUrl: 'http://192.168.1.21:8000/v1',
         contextLength: 1,
         apiKey: 'k',
+      }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('OUTBOUND_ALLOW_PRIVATE=true：私网/回环直接可保存，链路本地仍拒且不写白名单审计', async () => {
+    const opened = await buildService([], true);
+    for (const baseUrl of [
+      'http://127.0.0.1:11434',
+      'http://192.168.1.10:8000/v1',
+      'http://[::1]:8000/v1',
+    ]) {
+      await expect(
+        opened.create('u1', {
+          name: 'lan',
+          type: ModelProviderType.Llm,
+          vendor: ModelProviderVendor.Ollama,
+          baseUrl,
+          contextLength: 1,
+        }),
+      ).resolves.toBeTruthy();
+    }
+    // 全局开关是部署级配置，不属于「命中白名单」：不写按 owner/vendor 的审计
+    expect(loggerWarnWith).not.toHaveBeenCalledWith(
+      expect.anything(),
+      'baseUrl 命中全局出站白名单',
+      ModelProviderService.name,
+    );
+    // 放行面只有私网/回环：云元数据地址依然拒绝
+    await expect(
+      opened.create('u1', {
+        name: 'metadata',
+        type: ModelProviderType.Llm,
+        vendor: ModelProviderVendor.Ollama,
+        baseUrl: 'http://169.254.169.254/',
+        contextLength: 1,
       }),
     ).rejects.toThrow(BadRequestException);
   });

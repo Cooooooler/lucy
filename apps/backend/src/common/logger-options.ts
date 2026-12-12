@@ -142,7 +142,26 @@ export function loggerModuleOptions(config: ConfigService): Params {
       genReqId,
       // 白名单化 err 序列化（见 serializeErrorForLog）：默认序列化器会展开错误上
       // 全部可枚举属性，把 TypeORM 的 SQL / 绑定参数（含用户内容）与 SDK 响应体写进日志
-      serializers: { err: serializeErrorForLog },
+      serializers: {
+        err: serializeErrorForLog,
+        // 默认 req 序列化器记录原始 url（含查询串）：模型 baseUrl 走查询参数时会带着
+        // userinfo / token 落盘。过滤与拦截器已统一只取 pathname（见
+        // all-exceptions.filter），这里同样剥掉查询串，保持「日志里不出现用户填写的地址」
+        req: (req: Parameters<typeof pino.stdSerializers.req>[0]) => {
+          const serialized = pino.stdSerializers.req(req);
+          // 白名单重建，不能展开默认结果：stdSerializers.req 在 Express 下会把 req.query /
+          // req.params 一并输出，模型 baseUrl 走查询参数时凭证就落在 req.query.baseUrl 里，
+          // 而 redact 按 key 名匹配，认不出字符串内部的 userinfo / token
+          return {
+            id: serialized.id,
+            method: serialized.method,
+            url: (serialized.url ?? '').split('?')[0],
+            headers: serialized.headers,
+            remoteAddress: serialized.remoteAddress,
+            remotePort: serialized.remotePort,
+          };
+        },
+      },
       redact: {
         paths: [
           'req.headers.authorization',

@@ -14,9 +14,12 @@ import { isIP } from 'node:net';
  * import 它，不会连带加载 DNS 或出站守卫实现。
  */
 
-/** 已解析的私网白名单（`OUTBOUND_ALLOW_PRIVATE_HOSTS`） */
-export const OUTBOUND_PRIVATE_HOST_ALLOWLIST = Symbol(
-  'OUTBOUND_PRIVATE_HOST_ALLOWLIST',
+/**
+ * 用户可填写 baseUrl 的已解析出站策略：`OUTBOUND_ALLOW_PRIVATE_HOSTS` 白名单
+ * + `OUTBOUND_ALLOW_PRIVATE` 全局开关，一次推导、两处消费（连接池与保存校验）。
+ */
+export const OUTBOUND_USER_BASE_URL_POLICY = Symbol(
+  'OUTBOUND_USER_BASE_URL_POLICY',
 );
 
 /**
