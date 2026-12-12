@@ -262,7 +262,7 @@ electron-vite v6 三段构建：`main`/`preload` 在 `apps/desktop/src`，render
 
 - 合并前跑 `pnpm pr:gate <n>`（封装了 head / checks / `skill-review` status / 评审评论 / N/A 的全部核对）。
 - 用 merge commit 并锁定 head：`merge_pull_request{merge_method:'merge', expectedHeadSha:<head>}`。
-- 只改 `.github/**`、文档、脚本等非 `apps/**` 路径的 PR：workflow 直接写 `success`（N/A）跳过评审，但 PR 正文要显式写「技能评审 N/A」（`pr:gate` 会核对）；不要把这个豁免扩大到 apps 改动。
+- 只改 `.github/**`、文档、脚本等非 `apps/**` 路径的 PR：workflow 直接写 `success`（N/A）跳过评审——但**仍要在 PR 里评论一次 `/skill-review`** 把状态写到 head 上（见 §6.3），且 PR 正文要显式写「技能评审 N/A」（`pr:gate` 会核对）；不要把这个豁免扩大到 apps 改动。
 - 栈式 PR：先合底层，再**手动**把上层 PR 的 base retarget 到 master（GitHub 不会自动改），然后把新 master 合进上层分支（生成物常需重跑 `pnpm typegen`）。
 - 合并后确认 master 的 `CI` 在合并 commit 上变绿，然后删分支（远端 `git push origin --delete`、本地 `git branch -d`；被 worktree 占用先 `git worktree remove`）。不留已合并分支。
 - 转跟进的小项开收口 PR 并注明来源；需要独立迁移/设计决策的另开 issue。Sonar 里处置过的误报写清理由（`change_sonar_issue_status`）。
@@ -280,6 +280,7 @@ gh api repos/<owner>/<repo>/commits/<head>/status                  # skill-revie
 
 - master 的 ruleset `lucy` 有两条必需检查：`CI success`（`ci.yml` 末尾聚合 job，新增/改名 job 只改它的 `needs`）与 `skill-review`。管理员只在紧急情况 bypass，不要用它跳过正常评审。
 - 改动涉及 `apps/frontend/**` 或 `apps/backend/**`：合并前必须有一轮针对**当前 head** 的 `/skill-review`；**没有评审 ≠ 没有阻塞项**。
+- **不涉及 `apps/**` 的 PR（文档/CI/脚本）同样要触发**：workflow 会立刻写 `success`（`N/A（无 apps 补丁）`）并跳过 CLI，但 head 上**没有** `skill-review` 状态时 `pr:gate` 直接判失败、ruleset 也不放行（实测 #159：docs-only PR 首跑报「head SHA 上没有 skill-review 状态」）。在 PR 里评论一次 `/skill-review` 即可，几秒完成。
 - push 新提交会产生新 SHA、没有状态，必须重新触发评审；**禁止合并后补跑**（`pr-skill-review` 用 `origin/<base>` 做 diff 基准，合并后 base 已含改动，补跑只会得到 0 字节补丁并被跳过）。
 - 触发后确认 run 成功；被并发组取消（`cancelled`）就等机器人评论落地后重触发。
 
