@@ -1,6 +1,7 @@
 import {
   BadGatewayException,
   BadRequestException,
+  GatewayTimeoutException,
   HttpException,
   Inject,
   Injectable,
@@ -14,7 +15,9 @@ import {
 } from '../common/base-url-guard.js';
 import { toLoggableError } from '../common/error-format.js';
 import { OUTBOUND_FETCH_PUBLIC_ONLY } from '../common/guarded-fetch.service.js';
+import { normalizeHost } from '../common/ip-address.js';
 import { OUTBOUND_USER_BASE_URL_POLICY } from '../common/outbound-allowlist.js';
+import { blockedErrorMessage } from '../common/provider-error.js';
 import type {
   OllamaModelItemDto,
   OllamaModelListDto,
@@ -51,6 +54,7 @@ export class OllamaCatalogService {
    * 列出该地址上的可用模型。
    *
    * @throws BadRequestException 地址非法或主机未被服务端放行（与保存期同一文案）
+   * @throws GatewayTimeoutException 外呼超时（与连接测试「连接超时」同口径）
    * @throws BadGatewayException 不可达、非 2xx 或应答不是 Ollama 的模型列表
    */
   async list(baseUrl: string): Promise<OllamaModelListDto> {
@@ -77,22 +81,41 @@ export class OllamaCatalogService {
         headers: { accept: 'application/json' },
       });
       if (!res.ok) {
+        // 非成功响应也要释放 body，否则共享出站池的 socket 不会归还：
+        // 用户反复填错地址（每次下拉自动加载都撞 404/5xx）会累积占满 per-origin 配额
+        await res.body?.cancel().catch(() => {});
         throw new BadGatewayException(
           `该地址未返回模型列表（HTTP ${res.status}），请确认是 Ollama 地址`,
         );
       }
-      const payload = (await res.json()) as { models?: unknown };
-      return { models: mapModels(payload?.models) };
+      const payload = (await res.json()) as { models?: unknown } | null;
+      if (!Array.isArray(payload?.models)) {
+        // 200 + 合法 JSON 但不是 Ollama 结构（比如反代回了个 SPA 首页）：
+        // 空列表会让前端显示「本机没有该类型可用的模型」，掩盖地址写错
+        throw new BadGatewayException(
+          '该地址返回的不是 Ollama 模型列表，请确认是 Ollama 地址',
+        );
+      }
+      return { models: mapModels(payload.models) };
     } catch (error) {
       if (error instanceof HttpException) throw error;
       // 连接期守卫的拒绝（解析出的私网地址等）与保存期同文案
-      const blocked = blockedFromCause(error);
+      const blocked = blockedErrorMessage(error);
       if (blocked) throw new BadRequestException(blocked);
       this.logger.warnWith(
-        { err: toLoggableError(error), baseUrl },
+        // 只记主机：baseUrl 由用户填写，可能带 userinfo 或查询串凭证，
+        // 原始地址不进日志（与 ModelProviderService 的审计口径一致）
+        { err: toLoggableError(error), host: loggedHost(baseUrl) },
         'ollama model list failed',
         OllamaCatalogService.name,
       );
+      // AbortSignal.timeout 抛的是 TimeoutError：LAN/慢机上超时很常见，
+      // 与 ModelConnectionService 的「连接超时」同口径，别描述成地址写错
+      if (isTimeoutError(error)) {
+        throw new GatewayTimeoutException(
+          '连接该地址超时，请检查地址与服务状态',
+        );
+      }
       throw new BadGatewayException('无法连接该地址的 Ollama 服务，请检查地址');
     }
   }
@@ -110,14 +133,18 @@ export function tagsEndpoint(baseUrl: string): string {
   return url.toString();
 }
 
-/** 沿 cause 链找守卫抛出的可执行文案（SDK/undici 会包一层） */
-function blockedFromCause(error: unknown): string | null {
-  let current: unknown = error;
-  for (let depth = 0; depth < 4 && current; depth += 1) {
-    if (current instanceof BaseUrlGuardError) return current.message;
-    current = (current as { cause?: unknown }).cause;
+/** 日志用的主机名（不含 userinfo/端口/路径）：URL 解析失败时退化为 null */
+function loggedHost(baseUrl: string): string | null {
+  try {
+    return normalizeHost(new URL(baseUrl).hostname);
+  } catch {
+    return null;
   }
-  return null;
+}
+
+/** AbortSignal.timeout 的拒绝是 name 为 TimeoutError 的 DOMException */
+function isTimeoutError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'TimeoutError';
 }
 
 function asText(value: unknown): string | null {
@@ -128,10 +155,9 @@ function asText(value: unknown): string | null {
  * /api/tags → 契约：老版本 Ollama 没有 details/capabilities，逐字段容错；
  * 连 name 都取不到的条目直接丢弃（无法用于回填）。
  */
-function mapModels(raw: unknown): OllamaModelItemDto[] {
-  if (!Array.isArray(raw)) return [];
+function mapModels(entries: unknown[]): OllamaModelItemDto[] {
   const models: OllamaModelItemDto[] = [];
-  for (const entry of raw) {
+  for (const entry of entries) {
     if (!entry || typeof entry !== 'object') continue;
     const item = entry as {
       name?: unknown;

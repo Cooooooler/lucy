@@ -69,8 +69,9 @@ describe('envValidationSchema', () => {
     expect(validate({ OUTBOUND_CONNECT_TIMEOUT_MS: -1 }).error).toBeDefined();
   });
 
-  it('OUTBOUND_ALLOW_PRIVATE 是布尔开关，默认关闭（放行面是用户可填的 baseUrl）', () => {
-    expect(validate({}).value.OUTBOUND_ALLOW_PRIVATE).toBe(false);
+  it('OUTBOUND_ALLOW_PRIVATE 是布尔开关，缺省与空串都等于关闭（放行面是用户可填的 baseUrl）', () => {
+    // 默认值由 OutboundAllowlistModule 持有，schema 不写第二份
+    expect(validate({}).value.OUTBOUND_ALLOW_PRIVATE).toBeUndefined();
     expect(
       validate({ OUTBOUND_ALLOW_PRIVATE: 'true' }).value.OUTBOUND_ALLOW_PRIVATE,
     ).toBe(true);
@@ -78,6 +79,8 @@ describe('envValidationSchema', () => {
       validate({ OUTBOUND_ALLOW_PRIVATE: 'false' }).value
         .OUTBOUND_ALLOW_PRIVATE,
     ).toBe(false);
+    // compose 模板里的 `OUTBOUND_ALLOW_PRIVATE=` 空值不能被判成非法
+    expect(validate({ OUTBOUND_ALLOW_PRIVATE: '' }).error).toBeUndefined();
     // 拼错的值不能被静默当成 false：那会让「配了却没生效」变成安全事故
     expect(validate({ OUTBOUND_ALLOW_PRIVATE: 'yes' }).error).toBeDefined();
   });

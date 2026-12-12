@@ -67,9 +67,12 @@ type FormValues = {
   contextLength: number;
 };
 
+// 正则提到模块作用域：isHttpUrl 在渲染期被调用，写在函数体里每次都会新建 RegExp
+const HTTP_URL_RE = /^https?:\/\/\S+$/;
+
 /** 表单里的地址是否已经成形到可以外呼（避免每敲一个字符都发请求） */
 const isHttpUrl = (value: unknown): value is string =>
-  typeof value === 'string' && /^https?:\/\/\S+$/.test(value.trim());
+  typeof value === 'string' && HTTP_URL_RE.test(value.trim());
 
 /** 模型类型 ↔ Ollama capability：嵌入模型与对话模型不能互相顶替 */
 function capabilityOf(type: ModelProviderType): string {
@@ -113,6 +116,103 @@ function ollamaNoOptionsText(
   return '本机没有该类型可用的模型';
 }
 
+type ModelNameInputProps = {
+  vendor: ModelProviderVendor;
+  type: ModelProviderType;
+  /** 以下三项由 Form.Item 注入，转交给 AutoComplete/Input */
+  id?: string;
+  value?: string;
+  onChange?: (value: string) => void;
+};
+
+/**
+ * 模型名称输入：ollama 时挂本机模型下拉。
+ *
+ * 单独成组件，是为了把 `Form.useWatch('baseUrl')` 的订阅关在这一项里：挂在抽屉根部时
+ * Base URL 每敲一个字符都会让整份抽屉（7 个 Form.Item、滑块、下拉）重渲染一次——
+ * `useDebounce` 只减少了外呼，减少不了渲染。
+ *
+ * 下拉是**懒加载**的：不打开发下拉就不外呼，改地址也不消耗限流配额；地址再防抖 400ms，
+ * 因为点开下拉的瞬间地址可能正改到一半。
+ */
+const ModelNameInput: FC<ModelNameInputProps> = ({
+  vendor,
+  type,
+  id,
+  value,
+  onChange,
+}) => {
+  const form = Form.useFormInstance<FormValues>();
+  const [modelsOpen, setModelsOpen] = useState(false);
+  const baseUrlValue = Form.useWatch('baseUrl', form);
+  const debouncedBaseUrl = useDebounce(baseUrlValue, { wait: 400 });
+  const lookupUrl =
+    vendor === 'ollama' && isHttpUrl(debouncedBaseUrl)
+      ? debouncedBaseUrl.trim()
+      : undefined;
+  const catalog = useOllamaModels(modelsOpen ? lookupUrl : undefined);
+  const options = useMemo(
+    () => ollamaOptions(catalog.data?.models ?? [], type),
+    [catalog.data, type],
+  );
+
+  /** 选中本机模型：顺带回填 Ollama 自报的上下文长度（换算成 k；用户仍可改） */
+  const handleSelect = (picked: string) => {
+    const hit = catalog.data?.models.find((m) => m.name === picked);
+    if (!hit || hit.contextLength <= 0) return;
+    form.setFieldValue('contextLength', toContextLengthK(hit.contextLength));
+    // setFieldValue 不校验：补一次，否则字段会在有值的情况下留着红色的必填报错
+    void form.validateFields(['contextLength']).catch(() => undefined);
+  };
+
+  return (
+    <AutoComplete
+      id={id}
+      value={value}
+      onChange={onChange}
+      options={options}
+      placeholder={
+        vendor === 'ollama'
+          ? '选择本机模型，或直接输入模型名'
+          : '如 gpt-4o-mini'
+      }
+      onSelect={handleSelect}
+      onOpenChange={setModelsOpen}
+      notFoundContent={
+        vendor === 'ollama'
+          ? ollamaNoOptionsText(lookupUrl, catalog.isFetching, catalog.isError)
+          : undefined
+      }
+    >
+      <Input
+        maxLength={MODEL_PROVIDER_NAME_MAX_LENGTH}
+        suffix={
+          // 手填/改完地址后不必关掉下拉再打开：点后缀图标强制重查一次
+          vendor === 'ollama' ? (
+            <Tooltip
+              title={
+                catalog.isError
+                  ? '重新查询本机模型（上次失败，也可手动输入）'
+                  : '重新查询本机模型'
+              }
+            >
+              <ReloadOutlined
+                aria-label="重新查询本机模型"
+                role="button"
+                spin={catalog.isFetching}
+                className="cursor-pointer text-gray-400 hover:text-[#45b7d1]"
+                onClick={() => {
+                  if (lookupUrl) void catalog.refetch();
+                }}
+              />
+            </Tooltip>
+          ) : undefined
+        }
+      />
+    </AutoComplete>
+  );
+};
+
 /**
  * 单例模型表单抽屉：创建/编辑共用一套 Form 与 mutation。
  *
@@ -138,52 +238,6 @@ export const ModelProviderFormDrawer: FC<ModelProviderFormDrawerProps> = ({
   const showProtocol = type === 'llm' && vendor === 'openai';
   // ollama 通常免鉴权，Key 选填；其余供应商必填
   const apiKeyRequired = vendor !== 'ollama';
-  // 本机模型目录是**懒加载**的：不打开发下拉就不外呼，改地址也不会消耗限流配额。
-  // 地址仍要防抖 400ms——点开下拉的瞬间地址可能正改到一半。
-  const [modelsOpen, setModelsOpen] = useState(false);
-  const baseUrlValue = Form.useWatch('baseUrl', form);
-  const debouncedBaseUrl = useDebounce(baseUrlValue, { wait: 400 });
-  const lookupUrl =
-    vendor === 'ollama' && isHttpUrl(debouncedBaseUrl)
-      ? debouncedBaseUrl.trim()
-      : undefined;
-  const ollamaCatalog = useOllamaModels(modelsOpen ? lookupUrl : undefined);
-
-  // 手填/改完地址后不必关掉下拉再打开：点后缀图标强制重查一次
-  const reloadOllama =
-    vendor === 'ollama' ? (
-      <Tooltip
-        title={
-          ollamaCatalog.isError
-            ? '重新查询本机模型（上次失败，也可手动输入）'
-            : '重新查询本机模型'
-        }
-      >
-        <ReloadOutlined
-          aria-label="重新查询本机模型"
-          role="button"
-          spin={ollamaCatalog.isFetching}
-          className="cursor-pointer text-gray-400 hover:text-[#45b7d1]"
-          onClick={() => {
-            if (lookupUrl) void ollamaCatalog.refetch();
-          }}
-        />
-      </Tooltip>
-    ) : undefined;
-  const modelOptions = useMemo(
-    () => ollamaOptions(ollamaCatalog.data?.models ?? [], type),
-    [ollamaCatalog.data, type],
-  );
-
-  /** 选中本机模型：顺带回填 Ollama 自报的上下文长度（换算成 k；用户仍可改） */
-  const handleModelSelect = (value: string) => {
-    const hit = ollamaCatalog.data?.models.find((m) => m.name === value);
-    if (!hit || hit.contextLength <= 0) return;
-    form.setFieldValue('contextLength', toContextLengthK(hit.contextLength));
-    // setFieldValue 不校验：补一次，否则字段会在有值的情况下留着红色的必填报错
-    void form.validateFields(['contextLength']).catch(() => undefined);
-  };
-
   /** 切换供应商时回填默认 Base URL（用户已手填其它值则不覆盖） */
   const handleVendorChange = (next: ModelProviderVendor) => {
     const current = form.getFieldValue('baseUrl') as string | undefined;
@@ -285,30 +339,7 @@ export const ModelProviderFormDrawer: FC<ModelProviderFormDrawerProps> = ({
             { required: true, whitespace: true, message: '请输入模型名称' },
           ]}
         >
-          <AutoComplete
-            options={modelOptions}
-            placeholder={
-              vendor === 'ollama'
-                ? '选择本机模型，或直接输入模型名'
-                : '如 gpt-4o-mini'
-            }
-            onSelect={handleModelSelect}
-            onOpenChange={setModelsOpen}
-            notFoundContent={
-              vendor === 'ollama'
-                ? ollamaNoOptionsText(
-                    lookupUrl,
-                    ollamaCatalog.isFetching,
-                    ollamaCatalog.isError,
-                  )
-                : undefined
-            }
-          >
-            <Input
-              maxLength={MODEL_PROVIDER_NAME_MAX_LENGTH}
-              suffix={reloadOllama}
-            />
-          </AutoComplete>
+          <ModelNameInput vendor={vendor} type={type} />
         </Form.Item>
         <Form.Item
           name="vendor"

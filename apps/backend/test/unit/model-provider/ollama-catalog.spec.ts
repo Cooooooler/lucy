@@ -3,7 +3,11 @@ import type { BaseUrlPolicy } from '@/common/base-url-guard.js';
 import { OUTBOUND_FETCH_PUBLIC_ONLY } from '@/common/guarded-fetch.service.js';
 import { OUTBOUND_USER_BASE_URL_POLICY } from '@/common/outbound-allowlist.js';
 import { OllamaCatalogService } from '@/model-provider/ollama-catalog.service.js';
-import { BadGatewayException, BadRequestException } from '@nestjs/common';
+import {
+  BadGatewayException,
+  BadRequestException,
+  GatewayTimeoutException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -155,9 +159,38 @@ describe('OllamaCatalogService', () => {
     expect(loggerWarn).toHaveBeenCalled();
   });
 
-  it('应答不是 Ollama 结构时返回空列表而不是伪造模型', async () => {
+  it('200 但不是 Ollama 结构时报 502，不用空列表掩盖地址写错', async () => {
     fetchMock.mockResolvedValue(okResponse({ detail: 'not found' }));
-    const result = await service.list('http://localhost:11434');
-    expect(result.models).toEqual([]);
+    await expect(service.list('http://localhost:11434')).rejects.toBeInstanceOf(
+      BadGatewayException,
+    );
+  });
+
+  it('超时归因为 504「连接超时」，与网络错误分开', async () => {
+    const timeout = new Error('The operation was aborted due to timeout');
+    timeout.name = 'TimeoutError';
+    fetchMock.mockRejectedValue(timeout);
+
+    const error = await service
+      .list('http://localhost:11434')
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(GatewayTimeoutException);
+    expect((error as GatewayTimeoutException).message).toBe(
+      '连接该地址超时，请检查地址与服务状态',
+    );
+  });
+
+  it('失败日志只记主机：用户填的 baseUrl 可能带 userinfo / 查询串凭证', async () => {
+    fetchMock.mockRejectedValue(new Error('boom'));
+
+    await service
+      .list('http://user:secret@host.lan:11434/ollama?token=abc')
+      .catch(() => undefined);
+
+    const fields = loggerWarn.mock.calls[0][0] as { host: string };
+    expect(fields.host).toBe('host.lan');
+    const logged = JSON.stringify(loggerWarn.mock.calls[0]);
+    expect(logged).not.toContain('secret');
+    expect(logged).not.toContain('token');
   });
 });

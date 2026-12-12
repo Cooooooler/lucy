@@ -1,28 +1,19 @@
 import { MODEL_BASE_URL_MAX_LENGTH } from '@lucy/shared';
 import { ApiProperty } from '@nestjs/swagger';
-import { IsUrl, MaxLength } from 'class-validator';
+import { IsApiBaseUrl } from './api-base-url.decorator.js';
 
 /**
  * 查询本机 Ollama 可用模型。
  *
  * 地址走查询参数而不是路径标识：创建表单里模型尚未保存，还没有 id 可引用。
- * 校验口径与 CreateModelProviderDto.baseUrl 保持一致（含 require_tld: false，
- * 否则 `http://localhost:11434` 会被 validator.js 拒掉）。
+ * 校验与 CreateModelProviderDto.baseUrl 共用 `@IsApiBaseUrl()`，不只靠注释约束。
  */
 export class OllamaModelListQueryDto {
   @ApiProperty({
     description: 'API Base URL（http/https）',
     maxLength: MODEL_BASE_URL_MAX_LENGTH,
   })
-  @IsUrl(
-    {
-      protocols: ['http', 'https'],
-      require_protocol: true,
-      require_tld: false,
-    },
-    { message: 'API Base URL 必须是 http/https 协议的合法地址' },
-  )
-  @MaxLength(MODEL_BASE_URL_MAX_LENGTH)
+  @IsApiBaseUrl()
   baseUrl: string;
 }
 
