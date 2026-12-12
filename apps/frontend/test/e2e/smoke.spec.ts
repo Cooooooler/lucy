@@ -57,6 +57,29 @@ const fakeDocument = () => ({
   updatedAt: '2024-01-01T00:00:00Z',
 });
 
+/**
+ * 会话详情夹具：一条带 fenced code block 的 AI 消息。
+ * 代码块的语言是高亮链路唯一的端到端入口——语言包没加载上时它静默退化成纯文本，
+ * 只有断言「真的产出了 prism token 节点」才能拦住（见文件末尾的代码块用例）。
+ */
+const FAKE_CONVERSATION = {
+  id: 'c1',
+  title: '代码块',
+  modelProviderId: 'm0',
+  createdAt: '2024-01-01T00:00:00Z',
+  updatedAt: '2024-01-01T00:00:00Z',
+  messages: [
+    {
+      id: 'msg1',
+      conversationId: 'c1',
+      role: 'ai',
+      content: ['```ts', 'const answer: number = 42;', '```'].join('\n'),
+      status: 'done',
+      createdAt: '2024-01-01T00:00:00Z',
+    },
+  ],
+};
+
 const fakeModelProvider = (i: number) => ({
   id: `m${i}`,
   ownerId: FAKE_USER.id,
@@ -138,6 +161,10 @@ async function stubApi(page: Page, authenticated: boolean) {
       return route.fulfill(
         envelope({ ...EMPTY_PAGE, list: [1, 2].map(fakeModelProvider) }),
       );
+    }
+    // 会话详情：/ai/conversations/{id}（列表是 /ai/conversations）
+    if (/\/ai\/conversations\/[^/?]+$/.test(url)) {
+      return route.fulfill(envelope(FAKE_CONVERSATION));
     }
     return route.fulfill(envelope(EMPTY_PAGE));
   });
@@ -245,3 +272,23 @@ for (const route of ROUTES) {
     expect(errors).toEqual([]);
   });
 }
+
+/**
+ * 代码块渲染回归。prism 语言包是按需静态注册进高亮器的（见 chat.tsx 的 PRISM_LANGUAGES）：
+ * 注册表漏项或写错时不会有任何报错，只会静默退化成纯文本。vitest 只看得到组件树、
+ * `vite build` 只打包不执行，所以这条只有真实浏览器拦得住。
+ */
+test('/chat 代码块渲染为高亮', async ({ page }) => {
+  await stubApi(page, true);
+  await page.goto('/chat?id=c1');
+
+  // 壳：语言标签 + 复制按钮
+  await expect(page.getByText('typescript', { exact: true })).toBeVisible();
+  await expect(page.locator('button[aria-label="复制"]').first()).toBeVisible();
+
+  // 高亮：prism 把每行包进一个 span，token 是它的子节点；
+  // 语言没注册上时整行只是一段纯文本、没有子节点。
+  const tokens = page.locator('pre code span span');
+  await expect(tokens.first()).toBeVisible();
+  expect(await tokens.count()).toBeGreaterThan(1);
+});

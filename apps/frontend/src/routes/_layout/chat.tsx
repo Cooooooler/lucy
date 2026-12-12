@@ -25,9 +25,9 @@ import {
   UserOutlined,
 } from '@ant-design/icons';
 import {
+  Actions,
   Bubble,
   type BubbleProps,
-  CodeHighlighter,
   type ConversationItemType,
   Conversations,
   type ConversationsProps,
@@ -71,6 +71,25 @@ import {
   useRef,
   useState,
 } from 'react';
+import bash from 'react-syntax-highlighter/dist/esm/languages/prism/bash.js';
+import css from 'react-syntax-highlighter/dist/esm/languages/prism/css.js';
+import diff from 'react-syntax-highlighter/dist/esm/languages/prism/diff.js';
+import docker from 'react-syntax-highlighter/dist/esm/languages/prism/docker.js';
+import go from 'react-syntax-highlighter/dist/esm/languages/prism/go.js';
+import java from 'react-syntax-highlighter/dist/esm/languages/prism/java.js';
+import javascript from 'react-syntax-highlighter/dist/esm/languages/prism/javascript.js';
+import json from 'react-syntax-highlighter/dist/esm/languages/prism/json.js';
+import jsx from 'react-syntax-highlighter/dist/esm/languages/prism/jsx.js';
+import markdown from 'react-syntax-highlighter/dist/esm/languages/prism/markdown.js';
+import markup from 'react-syntax-highlighter/dist/esm/languages/prism/markup.js';
+import python from 'react-syntax-highlighter/dist/esm/languages/prism/python.js';
+import rust from 'react-syntax-highlighter/dist/esm/languages/prism/rust.js';
+import scss from 'react-syntax-highlighter/dist/esm/languages/prism/scss.js';
+import sql from 'react-syntax-highlighter/dist/esm/languages/prism/sql.js';
+import tsx from 'react-syntax-highlighter/dist/esm/languages/prism/tsx.js';
+import typescript from 'react-syntax-highlighter/dist/esm/languages/prism/typescript.js';
+import yaml from 'react-syntax-highlighter/dist/esm/languages/prism/yaml.js';
+import SyntaxHighlighter from 'react-syntax-highlighter/dist/esm/prism-light.js';
 
 const { Text } = Typography;
 
@@ -168,8 +187,8 @@ const ASSISTANT_MENU_ITEMS = CHAT_ASSISTANTS.map((a) => ({
 }));
 
 /**
- * CodeHighlighter 内部写死 oneLight 主题（暗色下会是一块白底），这里覆写为自定义主题：
- * 颜色全部取 index.css 里的 --lucy-code-* 变量，亮/暗各一套，因此不必随主题切换。
+ * 代码块配色：颜色全部取 index.css 里的 --lucy-code-* 变量，亮/暗各一套，因此不必随主题切换；
+ * 版式（等宽字体、横向滚动、行高）取自 antd 的 --ant-font-family-code 与 RSH 约定。
  */
 const CODE_THEME: Record<string, CSSProperties> = {
   'pre[class*="language-"]': {
@@ -177,14 +196,21 @@ const CODE_THEME: Record<string, CSSProperties> = {
     padding: '12px 16px',
     background: 'var(--lucy-code-bg)',
     color: 'var(--lucy-code-text)',
+    fontFamily: 'var(--ant-font-family-code)',
     fontSize: 12.5,
     lineHeight: 1.6,
+    // 长行横向滚动而不是折行/被外层裁掉（Tailwind preflight 把 code/pre 设成等宽字体，
+    // 这里连 whiteSpace 一起钉回 prism 的语义）
+    whiteSpace: 'pre',
+    minWidth: '100%',
+    overflow: 'auto',
   },
   'code[class*="language-"]': {
     background: 'transparent',
     color: 'inherit',
-    fontFamily: 'inherit',
+    fontFamily: 'var(--ant-font-family-code)',
     fontSize: 'inherit',
+    lineHeight: 2,
   },
   comment: { color: 'var(--lucy-code-muted)' },
   prolog: { color: 'var(--lucy-code-muted)' },
@@ -203,16 +229,13 @@ const CODE_THEME: Record<string, CSSProperties> = {
   tag: { color: 'var(--lucy-code-tag)' },
 };
 
-const CODE_HIGHLIGHT_PROPS = { style: CODE_THEME };
-
 /** 从 `language-xxx` 类名取语言标记（模块级，避免流式期间每帧重建 RegExp） */
 const LANGUAGE_CLASS = /language-([\w+#.-]+)/;
 
 /**
- * prism 按需加载按文件名拼路径（`languages/prism/${lang}`），而 XMarkdown 交来的 `lang`
- * 是 fenced code 的 info string（可能是 `ts title="x"`、`js {1,3}` 或大写 `TS`），
- * 直接透传会让动态导入失败并回落成无高亮纯文本。这里只取首个词、转小写并映射常用别名；
- * 未收录的语言返回空串，CodeHighlighter 会直接渲染纯 `<code>`，不会触发导入。
+ * prism 只认自己的语言名，而 XMarkdown 交来的 `lang` 是 fenced code 的 info string
+ * （可能是 `ts title="x"`、`js {1,3}` 或大写 `TS`）。这里只取首个词、转小写并映射常用别名；
+ * 未收录的语言返回空串，代码块退化成不做高亮的纯 `<pre>`。
  */
 const PRISM_LANG_ALIASES: Record<string, string> = {
   ts: 'typescript',
@@ -251,8 +274,40 @@ function normalizeLang(info: string | undefined): string {
 }
 
 /**
- * 代码块渲染：块级 code 交给 CodeHighlighter（语法高亮 + 语言标签 + 复制按钮），
- * 行内 code 保持原样。组件与映射表都放在模块级，避免每次渲染产生新引用导致子树重建。
+ * 这里按需静态注册 prism 语言包，而不是继续用 `@ant-design/x` 的 CodeHighlighter：
+ * 后者「轻量模式」按语言名拼路径动态导入（`languages/prism/${lang}`），浏览器解析不了这类裸模块
+ * 说明符、每次渲染都刷一条报错；而换它的全量模式又会把整份 refractor（全部 300 种语言，
+ * 631 kB / 228 kB gzip）静态拖进 /chat。注册表只放代码块里真会出现的语言，未注册的语言
+ * 由 RSH 自己兜底成纯文本。
+ */
+const PRISM_LANGUAGES: Record<string, unknown> = {
+  bash,
+  css,
+  diff,
+  docker,
+  go,
+  java,
+  javascript,
+  json,
+  jsx,
+  markdown,
+  markup,
+  python,
+  rust,
+  scss,
+  sql,
+  tsx,
+  typescript,
+  yaml,
+};
+
+for (const [name, language] of Object.entries(PRISM_LANGUAGES)) {
+  SyntaxHighlighter.registerLanguage(name, language);
+}
+
+/**
+ * 代码块渲染：块级 code 渲染成「语言标签 + 复制按钮 + 语法高亮」，行内 code 保持原样。
+ * 组件与映射表都放在模块级，避免每次渲染产生新引用导致子树重建。
  */
 const MarkdownCode: FC<ComponentProps> = ({
   className,
@@ -268,15 +323,33 @@ const MarkdownCode: FC<ComponentProps> = ({
   const language = normalizeLang(
     lang || LANGUAGE_CLASS.exec(className ?? '')?.[1],
   );
+  // 行尾那个换行是 fenced code 自带的分隔符，渲染时会多出一行空白
+  const source = code.replace(/\n$/, '');
+
   return (
-    <CodeHighlighter
-      lang={language}
-      highlightProps={CODE_HIGHLIGHT_PROPS}
-      // 气泡底色也是灰的，加一道极浅描边 + 圆角把代码块和正文分开
-      className="my-1 overflow-hidden rounded-lg border border-solid border-(--ant-color-border-secondary)"
-    >
-      {code}
-    </CodeHighlighter>
+    // 气泡底色也是灰的，加一道极浅描边 + 圆角把代码块和正文分开
+    <div className="my-1 overflow-hidden rounded-lg border border-solid border-(--ant-color-border-secondary)">
+      <div className="flex items-center justify-between bg-(--ant-color-fill-content) px-3 py-3 text-(--ant-color-text)">
+        <span className="text-sm leading-[22px] font-semibold">
+          {language || 'text'}
+        </span>
+        <Actions.Copy text={code} />
+      </div>
+      <div className="overflow-hidden bg-(--ant-color-bg-container)">
+        {language ? (
+          <SyntaxHighlighter language={language} style={CODE_THEME} wrapLines>
+            {source}
+          </SyntaxHighlighter>
+        ) : (
+          <pre
+            className="m-0 overflow-auto px-4 py-3 text-[12.5px]"
+            style={CODE_THEME['pre[class*="language-"]']}
+          >
+            <code>{source}</code>
+          </pre>
+        )}
+      </div>
+    </div>
   );
 };
 
