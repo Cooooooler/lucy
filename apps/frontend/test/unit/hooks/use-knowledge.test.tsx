@@ -18,6 +18,7 @@ import {
   useUpdateKnowledgeBase,
   useUpdateKnowledgeVisibility,
 } from '@/hooks/use-knowledge.js';
+import { QUERY_GC_TIME } from '@/queryClient';
 import { QueryClient, type QueryKey } from '@tanstack/react-query';
 import {
   makeDocument as makeDoc,
@@ -26,6 +27,7 @@ import {
 import {
   createTestQueryClient,
   createQueryWrapper as createWrapper,
+  readCachePolicy,
 } from '@test/support/query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -207,8 +209,7 @@ describe('useInfiniteKnowledgeBaseList', () => {
     );
     expect(result.current.isPlaceholderData).toBe(false);
 
-    // gcTime 继承基础配置（5 分钟）：两个筛选的缓存并存；
-    // staleTime 为 3 分钟，切回「全部」直接复用，不再请求
+    // 两个筛选的缓存并存；新鲜期 = 缓存寿命，切回「全部」直接复用，不再请求
     rerender({});
     await waitFor(() => expect(result.current.data?.pages).toHaveLength(2));
     expect(
@@ -217,7 +218,7 @@ describe('useInfiniteKnowledgeBaseList', () => {
     expect(api.listKnowledgeBasesApi).toHaveBeenCalledTimes(3);
   });
 
-  it('翻到第 2 页后离开再进入，3 分钟内复用缓存（不重放分页）', async () => {
+  it('翻到第 2 页后离开再进入，缓存存活期内复用（不重放分页）', async () => {
     api.listKnowledgeBasesApi.mockImplementation(
       (query: { cursor?: string } = {}) =>
         Promise.resolve(
@@ -241,7 +242,7 @@ describe('useInfiniteKnowledgeBaseList', () => {
 
     unmount();
 
-    // gcTime 继承基础配置（5 分钟）且 3 分钟内仍新鲜：重新进入直接复用，不发请求
+    // 缓存尚未回收且仍在新鲜期内：重新进入直接复用，不发请求
     const { result: remounted } = renderHook(
       () => useInfiniteKnowledgeBaseList(),
       { wrapper: createWrapper(client) },
@@ -250,6 +251,21 @@ describe('useInfiniteKnowledgeBaseList', () => {
 
     expect(api.listKnowledgeBasesApi).toHaveBeenCalledTimes(2);
     expect(remounted.current.data?.pages).toHaveLength(2);
+  });
+
+  it('新鲜期等于缓存寿命：不存在「还活着但已过期」而重放全部分页的窗口', async () => {
+    api.listKnowledgeBasesApi.mockResolvedValue(cursorPage([makeBase()], null));
+    const client = createTestQueryClient();
+    const { result } = renderHook(() => useInfiniteKnowledgeBaseList(), {
+      wrapper: createWrapper(client),
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    // 两者必须同为 QUERY_GC_TIME：相等才满足「过期 ⟹ 已被回收」，
+    // 否则过期但仍存活的那段时间里，无限查询会把已加载分页按游标串行重取一遍
+    const policy = readCachePolicy(client, unfilteredListKey());
+    expect(policy.staleTime).toBe(QUERY_GC_TIME);
+    expect(policy.gcTime).toBe(policy.staleTime);
   });
 });
 
