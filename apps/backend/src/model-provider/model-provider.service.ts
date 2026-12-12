@@ -5,13 +5,13 @@ import { AppLogger } from '../common/app-logger.service.js';
 import { BaseUrlGuardError } from '../common/base-url-blocked.error.js';
 import {
   assertBaseUrlHostAllowed,
-  publicOnlyBaseUrlPolicy,
+  type BaseUrlPolicy,
 } from '../common/base-url-guard.js';
 import { normalizeHost } from '../common/ip-address.js';
 import { escapeLikePattern } from '../common/like-pattern.js';
 import {
   isAllowlistedHost,
-  OUTBOUND_PRIVATE_HOST_ALLOWLIST,
+  OUTBOUND_USER_BASE_URL_POLICY,
 } from '../common/outbound-allowlist.js';
 import { KeysetPaginator } from '../common/pagination/keyset-paginator.js';
 import {
@@ -55,32 +55,32 @@ export class ModelProviderService {
     // 知识库重排引用的清理由知识库领域实现，这里只发指令（不写别人的表）
     @Inject(RERANK_REFERENCE_PORT)
     private readonly rerankReferences: RerankReferencePort,
-    // 与仅公网连接池共用同一份已解析白名单（OutboundAllowlistModule 提供），避免两处推导漂移
-    @Inject(OUTBOUND_PRIVATE_HOST_ALLOWLIST)
-    private readonly allowedPrivateHosts: ReadonlySet<string>,
+    // 与模型出站连接池共用同一份已解析策略（OutboundAllowlistModule 提供），
+    // 白名单/全局开关的语义只在一处推导，避免「保存放行、连接被拒」或反之
+    @Inject(OUTBOUND_USER_BASE_URL_POLICY)
+    private readonly baseUrlPolicy: BaseUrlPolicy,
   ) {}
 
   /**
-   * 保存校验的地址策略：所有 vendor 同口径（公网 + 显式白名单），与连接期
-   * `GuardedFetchService` 的 publicOnly 池一致，避免「保存放行、连接被拒」或反之。
-   * 出站守卫的领域错误在 API 边界映射成 400。
+   * 保存校验的地址策略：所有 vendor 同口径（公网 + 白名单/全局开关放行的私网），与连接期
+   * `GuardedFetchService` 的 publicOnly 池共用同一个策略对象，避免「保存放行、连接被拒」
+   * 或反之。出站守卫的领域错误在 API 边界映射成 400。
    *
    * 返回「命中全局出站白名单」标记：审计由调用方在**落库成功后**写，
    * 事务回滚（缺 Key/写库失败）时不会留下与实际不符的记录。
+   * `OUTBOUND_ALLOW_PRIVATE` 全局开关的放行不走这条审计（那是部署级配置，
+   * 启动时已由 `GuardedFetchService` 留痕）。
    */
   private assertBaseUrlAllowed(baseUrl: string): boolean {
     try {
-      assertBaseUrlHostAllowed(
-        baseUrl,
-        publicOnlyBaseUrlPolicy(this.allowedPrivateHosts),
-      );
+      assertBaseUrlHostAllowed(baseUrl, this.baseUrlPolicy);
     } catch (error) {
       if (error instanceof BaseUrlGuardError) {
         throw new BadRequestException(error.message);
       }
       throw error;
     }
-    return isAllowlistedHost(baseUrl, this.allowedPrivateHosts);
+    return isAllowlistedHost(baseUrl, this.baseUrlPolicy.allowedPrivateHosts);
   }
 
   /** 白名单命中的审计：结构化字段（按 owner/vendor 聚合），只陈述命中白名单、不推断私网性 */

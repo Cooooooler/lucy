@@ -69,6 +69,19 @@ describe('envValidationSchema', () => {
     expect(validate({ OUTBOUND_CONNECT_TIMEOUT_MS: -1 }).error).toBeDefined();
   });
 
+  it('OUTBOUND_ALLOW_PRIVATE 是布尔开关，默认关闭（放行面是用户可填的 baseUrl）', () => {
+    expect(validate({}).value.OUTBOUND_ALLOW_PRIVATE).toBe(false);
+    expect(
+      validate({ OUTBOUND_ALLOW_PRIVATE: 'true' }).value.OUTBOUND_ALLOW_PRIVATE,
+    ).toBe(true);
+    expect(
+      validate({ OUTBOUND_ALLOW_PRIVATE: 'false' }).value
+        .OUTBOUND_ALLOW_PRIVATE,
+    ).toBe(false);
+    // 拼错的值不能被静默当成 false：那会让「配了却没生效」变成安全事故
+    expect(validate({ OUTBOUND_ALLOW_PRIVATE: 'yes' }).error).toBeDefined();
+  });
+
   it('OUTBOUND_ALLOW_PRIVATE_HOSTS 只接受可生效的主机名/IP 字面量（拒绝协议/端口/路径/受限地址）', () => {
     expect(
       validate({ OUTBOUND_ALLOW_PRIVATE_HOSTS: '' }).error,

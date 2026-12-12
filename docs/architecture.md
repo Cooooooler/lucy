@@ -34,7 +34,8 @@
 | `REQUEST_TIMEOUT_MS` / `SHUTDOWN_GRACE_MS` | `120000` / `15000` | 读请求超时 / 停机宽限 |
 | `FILE_MAX_SIZE` / `UPLOAD_DIR` / `FILE_STORAGE` | `10485760` / `uploads` / `local` | 文件存储 |
 | `LOG_LEVEL` / `LOG_PRETTY` | `info` / 未设 | pino 日志 |
-| `OLLAMA_*` / `AI_*` / `MODEL_TEST_TIMEOUT_MS` | 见 `.env.example` | tokenizer、上下文预算、模型连接测试 |
+| `OLLAMA_*` / `AI_*` / `MODEL_TEST_TIMEOUT_MS` | 见 `.env.example` | tokenizer、上下文预算、模型连接测试与本机模型目录查询（`GET /model-providers/ollama-models`） |
+| `OUTBOUND_ALLOW_PRIVATE` / `OUTBOUND_ALLOW_PRIVATE_HOSTS` | `false` / 空 | 模型 baseUrl 出站策略：全局放行私网（链路本地/云元数据始终拒）或逐主机白名单 |
 
 - 连接参数：`synchronize: false`（schema 只由迁移改）、`autoLoadEntities: true`、`uuidExtension: 'pgcrypto'` + `installExtensions: false`（主键默认值用内置 `gen_random_uuid()`，不是 uuid-ossp）。后两项必须与 `src/db/data-source.ts` 一致，否则生成的 DDL 与运行时实体对不上。
 - **迁移只由实体生成，不手写 DDL**：改实体 → 生成迁移 → 审 `up`/`down` → `db:migrate`（事务模式用 TypeORM 默认 `all`）。增量生成（对已迁移的库跑）： `pnpm --filter @lucy/backend exec tsx ./node_modules/typeorm/cli.js migration:generate src/db/migrations/Name -d src/db/data-source.ts` 想要「描述当前完整结构的初始化迁移」时，删库重建一个空库、把 `DB_NAME` 指过去再生成。
