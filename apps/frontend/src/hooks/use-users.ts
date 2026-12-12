@@ -29,7 +29,6 @@ export function useUserList(query: UserListQuery = {}) {
   return useQuery<PageResult<User>>({
     queryKey: userKeys.list(query),
     queryFn: () => listUsersApi(query),
-    refetchOnWindowFocus: false,
   });
 }
 
@@ -38,7 +37,6 @@ export function useUserDetail(id: string | undefined) {
     queryKey: userKeys.detail(id ?? ''),
     queryFn: () => getUserApi(id!),
     enabled: !!id,
-    refetchOnWindowFocus: false,
   });
 }
 

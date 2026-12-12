@@ -30,7 +30,6 @@ export function useConversationList() {
   return useQuery<CursorPageResult<ConversationItem>>({
     queryKey: aiKeys.conversationList(),
     queryFn: () => listConversationsApi(),
-    refetchOnWindowFocus: false,
   });
 }
 
@@ -39,7 +38,6 @@ export function useConversation(id: string | undefined) {
     queryKey: aiKeys.conversation(id ?? ''),
     queryFn: () => getConversationApi(id!),
     enabled: !!id,
-    refetchOnWindowFocus: false,
   });
 }
 
