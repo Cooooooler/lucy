@@ -10,6 +10,7 @@
 
 - **构建与测试的编译器不同**：`nest build`/`nest start` 走 tsc，输出 `design:paramtypes`；esbuild/SWC 不输出，所以后端单测与 e2e 必须经 SWC（`unplugin-swc`）。`tsx` 只用于 CLI 脚本（typeorm 迁移、e2e prepare）。
 - **Auth**：JWT access（`JWT_EXPIRES_IN`，默认 15m）+ refresh（`REFRESH_TTL_SECONDS`）；`DenylistService` 用 RedisBloom（`BF.ADD`/`BF.EXISTS`）做登出/换发的令牌撤销，含双过滤器轮换。
+- **限流**：`@nestjs/throttler` 全局守卫（默认 100 次/分钟/处理器），分桶键是 `u:<userId>` 优先、未登录回退 `ip:<req.ip>`（`common/user-throttler.guard.ts`）。因此限流守卫**必须排在 JwtAuthGuard/RolesGuard 之后**（它读认证后写入 CLS 的 userId）：注册点单独成 `common/rate-limit.module.ts`，在 `app.module.ts` 里紧跟 `AuthModule`——全局守卫顺序 = 模块扫描顺序，把这段挪到 CommonModule 或调换 imports 位置会静默退化成「按 IP 分桶」（同一反代后全员共享配额，issue #165）。顺序由 `test/unit/common/rate-limit.spec.ts`（模块图顺序）与 `test/e2e/request-limits.e2e-spec.ts`（同一 IP、不同用户不共享配额）双向钉住。公开端点（登录/注册/刷新）没有身份，只能按 IP 分桶：**部署在反向代理之后必须设 `TRUST_PROXY=<跳数>`**（默认不信任 `X-Forwarded-*`，见 `common/trust-proxy.ts`），否则这些端点的配额与日志里的客户端 IP 都是网关那一个。
 - **信封与装饰器**：`@Public()` 跳过 JWT 守卫、`@CurrentUser()` 取当前用户；`AllExceptionsFilter` 把异常统一成 `{code,message,data}` 信封，`ApiResponseInterceptor` 包裹成功响应。
 - **Swagger 不读 class-validator**：校验边界必须**同时**手写进 `@ApiProperty`/`@ApiPropertyOptional` 的 `minimum`/`maximum`/`minLength`/`maxLength`/`pattern`/`default`，否则 `openapi.json` 与前端契约静默漂移。分页参数收敛在 `common/pagination/dto/` 的 `CursorQueryDto`/`PageQueryDto`，列表 DTO 继承；`test/tooling/gen-openapi.spec.ts` 钉住主要请求体的文档边界，删注解会挂 CI。
 - **测试位置**：`test/unit/`、`test/e2e/`、`test/support/`（配置 `vitest.config.ts` / `vitest.e2e.config.ts`），按能力域组织，不镜像 `src/`。

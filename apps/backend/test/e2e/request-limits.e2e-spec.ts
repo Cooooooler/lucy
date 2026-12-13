@@ -33,10 +33,14 @@ describe('Request size & rate limits (e2e)', () => {
   let dataSource: DataSource;
   let token: string;
   let userId: string;
+  // 第二个用户（同一来源 IP）：用来验证分桶键是 userId 而不是 IP
+  let token2: string;
+  let userId2: string;
   let kbId: string;
   const suffix = randomUUID().slice(0, 8);
 
   const auth = () => ({ Authorization: `Bearer ${token}` });
+  const auth2 = () => ({ Authorization: `Bearer ${token2}` });
 
   const countOf = async (
     sql: string,
@@ -61,6 +65,10 @@ describe('Request size & rate limits (e2e)', () => {
     token = login.accessToken;
     userId = login.user.id;
 
+    const login2 = await registerAndLogin(server, `e2e_limit_b_${suffix}`);
+    token2 = login2.accessToken;
+    userId2 = login2.user.id;
+
     const created = await request(server)
       .post('/v1/knowledge')
       .set(auth())
@@ -80,11 +88,12 @@ describe('Request size & rate limits (e2e)', () => {
         .delete({ knowledgeBaseId: kbId });
       await dataSource.getRepository(KnowledgeBase).delete({ id: kbId });
     }
-    if (userId) {
+    for (const owner of [userId, userId2]) {
+      if (!owner) continue;
       await dataSource
         .getRepository(BackendFileEntity)
-        .delete({ ownerId: userId });
-      await dataSource.getRepository(User).delete({ id: userId });
+        .delete({ ownerId: owner });
+      await dataSource.getRepository(User).delete({ id: owner });
     }
     await app.close();
   });
@@ -142,12 +151,12 @@ describe('Request size & rate limits (e2e)', () => {
     ).toBe(0);
   });
 
-  it('同一 IP 对同一路由超过配额的请求 → 429 + 中文文案', async () => {
+  it('同一 IP 的两个用户各自分桶：超限者 429，另一用户不受牵连', async () => {
     // 本文件独占该处理器（GET /v1/ai/conversations → AiController.list）：
     // 计数键含「控制器名-处理器名」，且 ThrottlerStorage 随本测试应用实例创建，
     // 因此既不会污染其它 e2e 文件，也不会被它们的历史请求带偏。
     //
-    // 配额**从真实响应头取**，不把 CommonModule 里的 limit 抄第二份：配置调整时
+    // 配额**从真实响应头取**，不把 RateLimitModule 里的 limit 抄第二份：配置调整时
     // 这条用例自动跟随；而每次请求都断言 200，被限流时能指出具体是第几次。
     const first = await request(server).get('/v1/ai/conversations').set(auth());
     expect(first.status).toBe(200);
@@ -170,5 +179,32 @@ describe('Request size & rate limits (e2e)', () => {
       message: '请求过于频繁，请稍后再试',
       data: null,
     });
+
+    // 分桶键是 userId 而不是来源 IP：user1 打满后，同一 IP 上的 user2 第一发必须仍可通行。
+    // 若守卫退化成按 IP 分桶（或限流守卫跑在 JwtAuthGuard 之前读不到身份），这里会跟着 429。
+    const other = await request(server)
+      .get('/v1/ai/conversations')
+      .set(auth2());
+    expect(other.status).toBe(200);
+  });
+
+  it('未登录端点按 IP 分桶，且 TRUST_PROXY 未配置时忽略 X-Forwarded-For', async () => {
+    // 登录接口是公开端点（没有 userId），只能按 IP 分桶。TRUST_PROXY 未配置时
+    // 后端不信任 X-Forwarded-For，所以轮换该头不会换到新配额——这正是「直接暴露时
+    // 伪造 XFF 绕过限流」的防线；反过来，若哪天把它改成默认信任，这条会立刻变红。
+    //
+    // 断言「在有限次数内必然出现 429」而不是「第 11 次 429」：本文件的注册/登录
+    // 也会计入同一 IP + 同一处理器的桶，写死序号会让用例随 beforeAll 的请求数漂移。
+    const statuses: number[] = [];
+    for (let i = 0; i < 15; i += 1) {
+      const res = await request(server)
+        .post('/v1/auth/login')
+        .set('X-Forwarded-For', `203.0.113.${i + 1}`)
+        .send({ account: `nobody_${suffix}`, password: 'WrongPassword1!' });
+      statuses.push(res.status);
+      if (res.status === 429) break;
+    }
+    expect(statuses.at(-1)).toBe(429);
+    expect(statuses.slice(0, -1).every((status) => status === 401)).toBe(true);
   });
 });

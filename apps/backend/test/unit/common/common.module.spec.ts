@@ -3,7 +3,6 @@ import { ApiResponseInterceptor } from '@/common/interceptors/api-response.inter
 import { TimeoutInterceptor } from '@/common/interceptors/timeout.interceptor.js';
 import { ClassSerializerInterceptor } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
-import { ThrottlerGuard } from '@nestjs/throttler';
 import { ClsModule } from 'nestjs-cls';
 
 /**
@@ -38,10 +37,9 @@ describe('CommonModule 拦截器链', () => {
     expect(imports.some((m) => m?.module === ClsModule)).toBe(true);
   });
 
-  it('注册全局限流 ThrottlerGuard（APP_GUARD）', () => {
-    expect(providersOf()).toContainEqual({
-      provide: APP_GUARD,
-      useClass: ThrottlerGuard,
-    });
+  it('不注册限流守卫：它必须晚于 JwtAuthGuard 执行，注册点在 RateLimitModule', () => {
+    // 限流按 userId 分桶（读认证后写入 CLS 的身份），而全局守卫顺序 = 模块扫描顺序；
+    // CommonModule 被 AuthModule 等广泛导入，放在这里会随别人的导入顺序悄悄提前
+    expect(providersOf().some((p) => p.provide === APP_GUARD)).toBe(false);
   });
 });

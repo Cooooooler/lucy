@@ -77,7 +77,7 @@ pnpm --filter @lucy/shared build                                      # 消费�
 
 完整明细（模块装配、环境变量表、desktop 打包、各 package API）见 `docs/architecture.md`。正文只留「不知道就会改坏」的不变量；改架构时两处同步。
 
-- **后端**：NestJS 11 + TypeORM（`synchronize: false`，schema 只由迁移改）+ Redis；异常统一 `{code,message,data}` 信封（`AllExceptionsFilter` + `ApiResponseInterceptor`），`@Public()` 跳 JWT 守卫、`@CurrentUser()` 取当前用户。
+- **后端**：NestJS 11 + TypeORM（`synchronize: false`，schema 只由迁移改）+ Redis；异常统一 `{code,message,data}` 信封（`AllExceptionsFilter` + `ApiResponseInterceptor`），`@Public()` 跳 JWT 守卫、`@CurrentUser()` 取当前用户；限流按 userId 分桶、未登录回退 IP，所以 `RateLimitModule` 必须排在 `AuthModule` 之后注册（顺序契约见 §4 明细），反代部署需设 `TRUST_PROXY`。
 - **构建与测试的编译器不同**：`nest build`/`nest start` 走 tsc 才输出 `design:paramtypes`；esbuild/SWC 不输出，所以后端单测与 e2e 必须经 SWC（`unplugin-swc`）。`tsx` 只用于 CLI 脚本（迁移、e2e prepare）。
 - **Swagger 不读 class-validator**：校验边界必须**同时**手写进 `@ApiProperty`/`@ApiPropertyOptional`，否则 `openapi.json` 与前端契约静默漂移。
 - **迁移只由实体生成，不手写 DDL**：改实体 → 生成迁移 → 审 `up`/`down` → `db:migrate`。生成器只看实体声明（索引方向只 ASC、列默认值只认实体 `default`）。dotenv 不覆盖已有环境变量，`DB_NAME=other <cmd>` 真会切库。

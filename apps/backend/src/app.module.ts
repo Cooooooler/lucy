@@ -11,6 +11,7 @@ import { AuthModule } from './auth/auth.module.js';
 import { CommonModule } from './common/common.module.js';
 import { envValidationSchema } from './common/env-validation.schema.js';
 import { loggerModuleOptions } from './common/logger-options.js';
+import { RateLimitModule } from './common/rate-limit.module.js';
 import { HealthModule } from './health/health.module.js';
 import { KnowledgeModule } from './knowledge/knowledge.module.js';
 import { ModelProviderModule } from './model-provider/model-provider.module.js';
@@ -81,6 +82,9 @@ export function fileModuleOptions(config: ConfigService) {
       useFactory: redisModuleOptions,
     }),
     AuthModule,
+    // 顺序即契约：限流守卫按已登录用户分桶，必须排在 AuthModule 注册的
+    // JwtAuthGuard / RolesGuard 之后（全局守卫顺序 = 模块扫描顺序，详见 rate-limit.module.ts）
+    RateLimitModule,
     AiModule,
     FileModule.forRootAsync({
       inject: [ConfigService],
