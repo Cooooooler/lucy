@@ -2,11 +2,16 @@ import { Inject, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import {
   ThrottlerGuard,
-  getStorageToken,
   type ThrottlerModuleOptions,
   type ThrottlerStorage,
 } from '@nestjs/throttler';
 import { RATE_LIMIT_MESSAGE } from './messages.js';
+
+/**
+ * 认证前那层的 storage 私有 token：不复用 `ThrottlerStorage`（`ThrottlerModule` 带 @Global，
+ * 同一个 token 全局已有一份，两处同名 provider 的优先级取决于实例化时机，注入来源不可预测）。
+ */
+export const IP_BURST_STORAGE = Symbol('IP_BURST_STORAGE');
 
 /**
  * 认证前的粗粒度 IP 闸门：只按 IP，600 次/分钟/处理器（不含任何身份维度）。
@@ -16,7 +21,7 @@ import { RATE_LIMIT_MESSAGE } from './messages.js';
  * 完全不受限。这一层用独立命名限流器 `ip`：`@Throttle({ default: … })` 只覆盖 `default`，
  * 各端点的细配额仍只属于按用户那层，两层不会互相顶掉（否则同一 IP 上的用户又会共享配额）。
  *
- * 自建 storage（在本模块按官方 token 注册 ThrottlerStorageService）而不是 import ThrottlerModule.forRoot：
+ * 自建 storage（按私有 token 注册 ThrottlerStorageService）而不是 import ThrottlerModule.forRoot：
  * 那个模块带 @Global，第二份 forRoot 会与按用户那层抢同一份 THROTTLER_OPTIONS/Storage——
  * 实测两层共用配置后，IP 层被 100 次/分钟的默认配额接管，连不同用户都互相挤占。
  */
@@ -40,7 +45,7 @@ export class IpBurstThrottlerGuard extends ThrottlerGuard {
   // self:paramtypes 是子类自有的，按本类的形参顺序解析。
   constructor(
     @Inject(Reflector) reflector: Reflector,
-    @Inject(getStorageToken()) storage: ThrottlerStorage,
+    @Inject(IP_BURST_STORAGE) storage: ThrottlerStorage,
   ) {
     super(BURST_OPTIONS, storage, reflector);
   }

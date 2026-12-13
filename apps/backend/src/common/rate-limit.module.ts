@@ -1,11 +1,10 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerModule, ThrottlerStorageService } from '@nestjs/throttler';
 import {
-  ThrottlerModule,
-  ThrottlerStorageService,
-  getStorageToken,
-} from '@nestjs/throttler';
-import { IpBurstThrottlerGuard } from './ip-burst-throttler.guard.js';
+  IP_BURST_STORAGE,
+  IpBurstThrottlerGuard,
+} from './ip-burst-throttler.guard.js';
 import { RATE_LIMIT_MESSAGE } from './messages.js';
 import { UserThrottlerGuard } from './user-throttler.guard.js';
 
@@ -25,11 +24,11 @@ import { UserThrottlerGuard } from './user-throttler.guard.js';
  */
 @Module({
   providers: [
-    // 自建一份 storage：ThrottlerModule 带 @Global，第二份 forRoot 会与按用户那层抢同一份
-    // THROTTLER_OPTIONS/Storage（见 ip-burst-throttler.guard.ts 的说明）。
-    // 按官方 token 提供而不是直接绑类：将来换 Redis 版 ThrottlerStorage（多实例部署时每个
-    // Pod 各算一份配额，洪泛上界会随 Pod 数放大）只需改这一行
-    { provide: getStorageToken(), useClass: ThrottlerStorageService },
+    // 自建一份 storage，且挂在私有 token 上：ThrottlerModule 带 @Global，复用它的
+    // `ThrottlerStorage` token 会与按用户那层抢同一份（见 ip-burst-throttler.guard.ts）。
+    // useClass 而不是 useValue：换成 Redis 版实现（多实例部署时每个 Pod 各算一份配额，
+    // 洪泛上界会随 Pod 数放大）只需改这一行
+    { provide: IP_BURST_STORAGE, useClass: ThrottlerStorageService },
     { provide: APP_GUARD, useClass: IpBurstThrottlerGuard },
   ],
 })

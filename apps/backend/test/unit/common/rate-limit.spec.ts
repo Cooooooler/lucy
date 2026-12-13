@@ -164,17 +164,23 @@ describe('按用户分桶的注册位置', () => {
 });
 
 describe('TRUST_PROXY 解析与应用', () => {
-  it('未配置 / 空值 / 非法值一律按「不信任任何转发头」处理', () => {
+  it('未配置 / 空值 / 非法写法一律按「不信任任何转发头」处理', () => {
     expect(resolveTrustProxy(undefined)).toBe(0);
+    expect(resolveTrustProxy(null)).toBe(0);
     expect(resolveTrustProxy('')).toBe(0);
     expect(resolveTrustProxy('abc')).toBe(0);
     expect(resolveTrustProxy(-1)).toBe(0);
     expect(resolveTrustProxy(1.5)).toBe(0);
+    // Number() 会接受下面两种写法，但它们都不是「跳数」
+    expect(resolveTrustProxy('0x10')).toBe(0);
+    expect(resolveTrustProxy('1e3')).toBe(0);
   });
 
-  it('跳数按整数返回（env 取出来是字符串）', () => {
+  it('跳数按整数返回，允许 .env 常见的首尾空白（env 取出来是字符串）', () => {
     expect(resolveTrustProxy('1')).toBe(1);
     expect(resolveTrustProxy(2)).toBe(2);
+    expect(resolveTrustProxy(' 1 ')).toBe(1);
+    expect(resolveTrustProxy('1\n')).toBe(1);
   });
 
   it('hops 为 0 时不碰 express 设置；正整数才写入', () => {

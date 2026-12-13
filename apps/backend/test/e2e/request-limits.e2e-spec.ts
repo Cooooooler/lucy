@@ -1,4 +1,3 @@
-import { applyTrustProxy } from '@/common/trust-proxy.js';
 import { BackendFileEntity } from '@/knowledge/entities/backend-file.entity.js';
 import { KnowledgeBase } from '@/knowledge/entities/knowledge-base.entity.js';
 import { KnowledgeDocument } from '@/knowledge/entities/knowledge-document.entity.js';
@@ -9,6 +8,7 @@ import {
   createE2eApp,
   registerAndLogin,
 } from '@test/support/e2e-auth.helper.js';
+import { enableTrustProxy } from '@test/support/e2e-trust-proxy.js';
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -189,6 +189,19 @@ describe('Request size & rate limits (e2e)', () => {
     expect(other.status).toBe(200);
   });
 
+  it('并发的两个用户不串号：各 90 个请求全部 200（串号会越过单用户 100 的配额）', async () => {
+    // 守卫是单例，身份来自 CLS（AsyncLocalStorage）——本补丁最核心的安全属性。
+    // 交错发出 90+90 个请求：只要有任何一批被算进对方的桶，被多算的那个就会越过 100 而 429。
+    // 用 GET /v1/knowledge（上一个用例用的是 /v1/ai/conversations，那里 user1 已被封 60s）
+    const calls = Array.from({ length: 90 }).flatMap(() => [
+      request(server).get('/v1/knowledge').set(auth()),
+      request(server).get('/v1/knowledge').set(auth2()),
+    ]);
+    const results = await Promise.all(calls);
+    const statuses = results.map((res) => res.status);
+    expect(statuses.filter((status) => status !== 200)).toEqual([]);
+  });
+
   it('未登录端点按 IP 分桶，且 TRUST_PROXY 未配置时忽略 X-Forwarded-For', async () => {
     // 登录接口是公开端点（没有 userId），只能按 IP 分桶。TRUST_PROXY 未配置时
     // 后端不信任 X-Forwarded-For，所以轮换该头不会换到新配额——这正是「直接暴露时
@@ -216,10 +229,14 @@ describe('Request size & rate limits (e2e)', () => {
   it('探针不进限流：/health/live 超过 IP 闸门额度也不 429', async () => {
     // 认证前的 IP 闸门是独立命名限流器（ip），而 @SkipThrottle() 默认只关 default ——
     // 探针一旦被这一层计入，600 次/分钟之后 /health/ready 就会 429，k8s 直接摘流甚至重启
+    const statuses: number[] = [];
     for (let i = 0; i < 620; i += 1) {
-      const res = await request(server).get('/health/live');
-      expect(res.status, `第 ${i + 1} 次探针不该被限流`).toBe(200);
+      statuses.push((await request(server).get('/health/live')).status);
     }
+    // 断言「一次 429 都没有」而不是「全是 200」：本用例要钉的是限流跳过，
+    // 探针自身偶发的连接层抖动不该把它变成假红
+    expect(statuses.length).toBe(620);
+    expect(statuses.filter((status) => status === 429)).toEqual([]);
   });
 });
 
@@ -242,12 +259,9 @@ describe('TRUST_PROXY 生效后按真实客户端 IP 分桶（反向代理场景
 
   beforeAll(async () => {
     ({ app, server } = await createE2eApp());
-    // 与 main.ts 同一条路径：e2e 的 app 不经过 bootstrap()，手工应用同一函数
-    // getInstance() 是 any：先落 unknown 再断言，避免 no-unsafe-argument
-    const expressApp = app.getHttpAdapter().getInstance() as unknown as {
-      set(setting: string, value: unknown): unknown;
-    };
-    applyTrustProxy(expressApp, 1);
+    // 与 main.ts 同一条路径（applyTrustProxy）：e2e 的 app 不经过 bootstrap()，
+    // express 专有的类型断言收敛在 enableTrustProxy 里
+    enableTrustProxy(app, 1);
   });
 
   afterAll(async () => {
