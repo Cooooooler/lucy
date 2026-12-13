@@ -1,7 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import {
   ThrottlerGuard,
+  getOptionsToken,
+  getStorageToken,
   type ThrottlerModuleOptions,
   type ThrottlerStorage,
 } from '@nestjs/throttler';
@@ -22,10 +24,13 @@ import { ClsService } from 'nestjs-cls';
  */
 @Injectable()
 export class UserThrottlerGuard extends ThrottlerGuard {
+  // 前两个形参是类型而非运行时值（metadata 里是两个 Object），显式给 token：不写也能跑，
+  // 但那只是因为基类 ThrottlerGuard 自己的 @Inject 元数据在原型链上按同一下标恰好命中，
+  // 上游调整基类形参顺序就会静默注入错对象
   constructor(
-    options: ThrottlerModuleOptions,
-    storageService: ThrottlerStorage,
-    reflector: Reflector,
+    @Inject(getOptionsToken()) options: ThrottlerModuleOptions,
+    @Inject(getStorageToken()) storageService: ThrottlerStorage,
+    @Inject(Reflector) reflector: Reflector,
     private readonly cls: ClsService,
   ) {
     super(options, storageService, reflector);

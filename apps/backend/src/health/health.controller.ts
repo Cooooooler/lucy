@@ -20,7 +20,9 @@ export class HealthController {
   ) {}
 
   @Public()
-  @SkipThrottle()
+  // 两限流层都跳过：@SkipThrottle() 默认只关 default 命名限流器，认证前的 ip 闸门
+  // 若把探针也计入，/health/ready 一旦 429 就会被 k8s 摘流甚至重启 Pod
+  @SkipThrottle({ default: true, ip: true })
   @Get()
   @HealthCheck({ swaggerDocumentation: false })
   @ApiOperation({
@@ -34,7 +36,9 @@ export class HealthController {
   }
 
   @Public()
-  @SkipThrottle()
+  // 两限流层都跳过：@SkipThrottle() 默认只关 default 命名限流器，认证前的 ip 闸门
+  // 若把探针也计入，/health/ready 一旦 429 就会被 k8s 摘流甚至重启 Pod
+  @SkipThrottle({ default: true, ip: true })
   @Get('live')
   @HealthCheck({ swaggerDocumentation: false })
   @ApiOperation({
@@ -49,7 +53,9 @@ export class HealthController {
   }
 
   @Public()
-  @SkipThrottle()
+  // 两限流层都跳过：@SkipThrottle() 默认只关 default 命名限流器，认证前的 ip 闸门
+  // 若把探针也计入，/health/ready 一旦 429 就会被 k8s 摘流甚至重启 Pod
+  @SkipThrottle({ default: true, ip: true })
   @Get('ready')
   @HealthCheck({ swaggerDocumentation: false })
   @ApiOperation({

@@ -212,6 +212,15 @@ describe('Request size & rate limits (e2e)', () => {
     expect(statuses.at(-1)).toBe(429);
     expect(statuses.slice(0, -1).every((status) => status === 401)).toBe(true);
   });
+
+  it('探针不进限流：/health/live 超过 IP 闸门额度也不 429', async () => {
+    // 认证前的 IP 闸门是独立命名限流器（ip），而 @SkipThrottle() 默认只关 default ——
+    // 探针一旦被这一层计入，600 次/分钟之后 /health/ready 就会 429，k8s 直接摘流甚至重启
+    for (let i = 0; i < 620; i += 1) {
+      const res = await request(server).get('/health/live');
+      expect(res.status, `第 ${i + 1} 次探针不该被限流`).toBe(200);
+    }
+  });
 });
 
 /**
