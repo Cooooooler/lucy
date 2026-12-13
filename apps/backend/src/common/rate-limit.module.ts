@@ -16,6 +16,8 @@ import { UserThrottlerGuard } from './user-throttler.guard.js';
  *    第二层的请求留一个洪泛上界。它自带一份 storage 与命名限流器 `ip`，不读 @Throttle
  *    的 `default` 覆盖，所以不会与第二层的细配额互相顶掉。
  * 2. `RateLimitModule`（认证后，按 userId）：分桶键读 JwtAuthGuard 写入 CLS 的身份，
+ *    注意 **RolesGuard 拒绝（403）同样到不了这一层**——越权尝试只计入第一层，不要误读为
+ *    「越权请求会记在用户名下」。
  *    所以必须排在 AuthModule 之后。正因为它读身份，认证失败的请求到不了这里，
  *    上界只能由第一层给。
  *

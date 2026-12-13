@@ -7,7 +7,11 @@ import {
   IpBurstRateLimitModule,
   RateLimitModule,
 } from '@/common/rate-limit.module.js';
-import { applyTrustProxy, resolveTrustProxy } from '@/common/trust-proxy.js';
+import {
+  MAX_TRUST_PROXY_HOPS,
+  applyTrustProxy,
+  resolveTrustProxy,
+} from '@/common/trust-proxy.js';
 import { UserThrottlerGuard } from '@/common/user-throttler.guard.js';
 import type { ExecutionContext } from '@nestjs/common';
 import { APP_GUARD, Reflector } from '@nestjs/core';
@@ -171,7 +175,8 @@ describe('TRUST_PROXY 解析与应用', () => {
     expect(resolveTrustProxy('abc')).toBe(0);
     expect(resolveTrustProxy(-1)).toBe(0);
     expect(resolveTrustProxy(1.5)).toBe(0);
-    // Number() 会接受下面两种写法，但它们都不是「跳数」
+    // 上界由 MAX_TRUST_PROXY_HOPS 单一来源给出（schema 与本函数共用同一个常量）
+    expect(resolveTrustProxy(MAX_TRUST_PROXY_HOPS + 1)).toBe(0);
     expect(resolveTrustProxy('0x10')).toBe(0);
     expect(resolveTrustProxy('1e3')).toBe(0);
   });

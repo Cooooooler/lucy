@@ -8,6 +8,9 @@
  * 但明显不是跳数的写法一律落成 0（不信任）而不是抛错：配错的两种后果不对称，少信任只是把
  * 所有人算成网关那一个 IP（可见、可修），多信任会让客户端伪造 `X-Forwarded-For` 绕过限流。
  */
+/** 跳数上界：写大了等于「信任任意转发头」。schema 与本函数共用这一个常量，避免两处边界漂移 */
+export const MAX_TRUST_PROXY_HOPS = 10;
+
 export function resolveTrustProxy(env: unknown): number {
   // 只认「十进制整数」：.env 里可能出现 ' 1 ' / '1\n'（true → 1），而 '0x10'、'1.5'、
   // '1e3' 这类 Number() 也会接受却明显不是跳数，一律按「不信任」处理
@@ -19,7 +22,7 @@ export function resolveTrustProxy(env: unknown): number {
         : '';
   if (!/^\d+$/.test(text)) return 0;
   const hops = Number(text);
-  return hops > 0 ? hops : 0;
+  return hops > 0 && hops <= MAX_TRUST_PROXY_HOPS ? hops : 0;
 }
 
 /**
