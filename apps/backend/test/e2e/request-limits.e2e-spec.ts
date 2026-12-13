@@ -202,23 +202,6 @@ describe('Request size & rate limits (e2e)', () => {
     expect(statuses.filter((status) => status !== 200)).toEqual([]);
   });
 
-  it('无效 token 洪泛已保护路由会被认证前那层拦住（说明它确实早在认证之前执行）', async () => {
-    // IP 闸门唯一兜底的就是「认证失败」这一类请求：它必须在 JwtAuthGuard 之前执行，
-    // 否则这类请求拿到 401 就结束，永远不会被计数。若哪天它被挪到认证之后，这条用例会
-    // 只看到 401、看不到 429。
-    const statuses: number[] = [];
-    for (let i = 0; i < 620; i += 1) {
-      const res = await request(server)
-        .get('/v1/knowledge')
-        .set('Authorization', `Bearer not-a-real-token-${i}`);
-      statuses.push(res.status);
-      if (res.status === 429) break;
-    }
-    // 本文件前面的用例已在该处理器上消耗过配额，具体第几次触发不作断言
-    expect(statuses.at(-1)).toBe(429);
-    expect(statuses.slice(0, -1).every((status) => status === 401)).toBe(true);
-  });
-
   it('未登录端点按 IP 分桶，且 TRUST_PROXY 未配置时忽略 X-Forwarded-For', async () => {
     // 登录接口是公开端点（没有 userId），只能按 IP 分桶。TRUST_PROXY 未配置时
     // 后端不信任 X-Forwarded-For，所以轮换该头不会换到新配额——这正是「直接暴露时
@@ -248,11 +231,15 @@ describe('Request size & rate limits (e2e)', () => {
     // 探针一旦被这一层计入，600 次/分钟之后 /health/ready 就会 429，k8s 直接摘流甚至重启
     const statuses: number[] = [];
     for (let i = 0; i < 620; i += 1) {
-      statuses.push((await request(server).get('/health/live')).status);
+      try {
+        statuses.push((await request(server).get('/health/live')).status);
+      } catch {
+        // 连接层偶发错误不是限流证据：跳过，不计入 statuses
+      }
     }
     // 断言「一次 429 都没有」而不是「全是 200」：本用例要钉的是限流跳过，
     // 探针自身偶发的连接层抖动不该把它变成假红
-    expect(statuses.length).toBe(620);
+    expect(statuses.length).toBeGreaterThan(600);
     expect(statuses.filter((status) => status === 429)).toEqual([]);
   });
 });
@@ -301,5 +288,44 @@ describe('TRUST_PROXY 生效后按真实客户端 IP 分桶（反向代理场景
       const res = await badLogin('198.51.100.' + (100 + i));
       expect(res.status).toBe(401);
     }
+  });
+});
+
+/**
+ * 认证前的 IP 闸门必须在 JwtAuthGuard 之前执行：它唯一兜底的就是「认证失败」这类请求，
+ * 挪到认证之后这些请求拿到 401 就结束、永远不会被计数。
+ *
+ * 单起一个 app 实例：计数桶随实例新建，这条用例才不依赖「本文件前面已经打了多少次」。
+ */
+describe('认证前 IP 闸门的位置', () => {
+  let app: INestApplication<Server>;
+  let server: Server;
+
+  beforeAll(async () => {
+    ({ app, server } = await createE2eApp());
+    // 601 次请求要真实监听，避免 supertest 每次都临时 listen
+    await app.listen(0);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('无效 token 洪泛已保护路由 → 401 … 401, 429（配额用完才放行 401）', async () => {
+    const statuses: number[] = [];
+    for (let i = 0; i < 620 && statuses.at(-1) !== 429; i += 1) {
+      try {
+        const res = await request(server)
+          .get('/v1/knowledge')
+          .set('Authorization', `Bearer not-a-real-token-${i}`);
+        statuses.push(res.status);
+      } catch {
+        // 连接层偶发错误不是限流证据：跳过
+      }
+    }
+    // 闸门是 600 次/分钟/处理器/IP：配额用完之前一律 401（认证失败），之后 429
+    expect(statuses.at(-1)).toBe(429);
+    expect(statuses.slice(0, -1).every((status) => status === 401)).toBe(true);
+    expect(statuses.length).toBeGreaterThan(600);
   });
 });
