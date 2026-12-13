@@ -6,22 +6,30 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import type { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module.js';
 import { resolveCorsOrigin } from './common/cors.js';
+import { applyTrustProxy, resolveTrustProxy } from './common/trust-proxy.js';
 import { DocsModule } from './docs/docs.module.js';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    bufferLogs: true,
+  });
   // 用 Pino Logger 替换 Nest 默认 Logger（已缓冲的启动日志随后刷新）
   app.useLogger(app.get(Logger));
   app.flushLogs();
   // 配置统一经 ConfigService 读取（而不是直读 process.env）：取值/默认值与
   // envValidationSchema 的校验同源，启动期就拦下非法配置（`devops-use-config-module`）
   const config = app.get(ConfigService);
+  // 反向代理跳数（TRUST_PROXY）：未配置 = 不信任任何 `X-Forwarded-*`，客户端 IP 取直连地址。
+  // 部署在 nginx 等反代之后必须显式设为实际跳数（通常 1），否则限流（未登录端点按 IP 分桶）
+  // 与日志里的 req.ip 字段都变成网关那一个；反过来默认信任 XFF 会让可直连的部署被伪造成任意 IP
+  applyTrustProxy(app, resolveTrustProxy(config.get<unknown>('TRUST_PROXY')));
   app.use(helmet());
   // 未配置 CORS_ORIGIN 时 origin:false 即仅同源（不返回 CORS 头），安全默认；跨源需显式白名单
   app.enableCors({

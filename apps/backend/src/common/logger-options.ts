@@ -158,6 +158,9 @@ export function loggerModuleOptions(config: ConfigService): Params {
             url: (serialized.url ?? '').split('?')[0],
             headers: serialized.headers,
             remoteAddress: serialized.remoteAddress,
+            // remoteAddress 是 socket 对端地址，不随 trust proxy 变化（反代后恒为网关 IP）；
+            // ip 走 express 的 req.ip，TRUST_PROXY 生效时才是真实客户端地址（见 trust-proxy.ts）
+            ip: (req as { ip?: string }).ip,
             remotePort: serialized.remotePort,
           };
         },

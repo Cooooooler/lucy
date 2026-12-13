@@ -3,7 +3,6 @@ import { ApiResponseInterceptor } from '@/common/interceptors/api-response.inter
 import { TimeoutInterceptor } from '@/common/interceptors/timeout.interceptor.js';
 import { ClassSerializerInterceptor } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
-import { ThrottlerGuard } from '@nestjs/throttler';
 import { ClsModule } from 'nestjs-cls';
 
 /**
@@ -38,10 +37,12 @@ describe('CommonModule 拦截器链', () => {
     expect(imports.some((m) => m?.module === ClsModule)).toBe(true);
   });
 
-  it('注册全局限流 ThrottlerGuard（APP_GUARD）', () => {
-    expect(providersOf()).toContainEqual({
-      provide: APP_GUARD,
-      useClass: ThrottlerGuard,
-    });
+  it('不**直接**注册 APP_GUARD：按用户分桶的限流守卫必须晚于 JwtAuthGuard，注册点在 RateLimitModule', () => {
+    // 这里只断言「providers 里没有 APP_GUARD」。CommonModule 的 imports 里确实有一个限流模块
+    // （认证前的 IP 闸门 IpBurstRateLimitModule，它本来就该早于认证），两层的相对顺序见
+    // test/unit/common/rate-limit.spec.ts。
+    // 为什么按用户那层不能放这里：它读认证后写入的身份，而全局守卫顺序 = 模块扫描顺序，
+    // CommonModule 被 AuthModule 等广泛导入，放在这里会随别人的导入顺序悄悄提前。
+    expect(providersOf().some((p) => p.provide === APP_GUARD)).toBe(false);
   });
 });

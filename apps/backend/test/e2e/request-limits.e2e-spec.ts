@@ -8,6 +8,7 @@ import {
   createE2eApp,
   registerAndLogin,
 } from '@test/support/e2e-auth.helper.js';
+import { enableTrustProxy } from '@test/support/e2e-trust-proxy.js';
 import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -33,10 +34,14 @@ describe('Request size & rate limits (e2e)', () => {
   let dataSource: DataSource;
   let token: string;
   let userId: string;
+  // 第二个用户（同一来源 IP）：用来验证分桶键是 userId 而不是 IP
+  let token2: string;
+  let userId2: string;
   let kbId: string;
   const suffix = randomUUID().slice(0, 8);
 
   const auth = () => ({ Authorization: `Bearer ${token}` });
+  const auth2 = () => ({ Authorization: `Bearer ${token2}` });
 
   const countOf = async (
     sql: string,
@@ -61,6 +66,10 @@ describe('Request size & rate limits (e2e)', () => {
     token = login.accessToken;
     userId = login.user.id;
 
+    const login2 = await registerAndLogin(server, `e2e_limit_b_${suffix}`);
+    token2 = login2.accessToken;
+    userId2 = login2.user.id;
+
     const created = await request(server)
       .post('/v1/knowledge')
       .set(auth())
@@ -80,11 +89,12 @@ describe('Request size & rate limits (e2e)', () => {
         .delete({ knowledgeBaseId: kbId });
       await dataSource.getRepository(KnowledgeBase).delete({ id: kbId });
     }
-    if (userId) {
+    for (const owner of [userId, userId2]) {
+      if (!owner) continue;
       await dataSource
         .getRepository(BackendFileEntity)
-        .delete({ ownerId: userId });
-      await dataSource.getRepository(User).delete({ id: userId });
+        .delete({ ownerId: owner });
+      await dataSource.getRepository(User).delete({ id: owner });
     }
     await app.close();
   });
@@ -142,12 +152,12 @@ describe('Request size & rate limits (e2e)', () => {
     ).toBe(0);
   });
 
-  it('同一 IP 对同一路由超过配额的请求 → 429 + 中文文案', async () => {
+  it('同一 IP 的两个用户各自分桶：超限者 429，另一用户不受牵连', async () => {
     // 本文件独占该处理器（GET /v1/ai/conversations → AiController.list）：
     // 计数键含「控制器名-处理器名」，且 ThrottlerStorage 随本测试应用实例创建，
     // 因此既不会污染其它 e2e 文件，也不会被它们的历史请求带偏。
     //
-    // 配额**从真实响应头取**，不把 CommonModule 里的 limit 抄第二份：配置调整时
+    // 配额**从真实响应头取**，不把 RateLimitModule 里的 limit 抄第二份：配置调整时
     // 这条用例自动跟随；而每次请求都断言 200，被限流时能指出具体是第几次。
     const first = await request(server).get('/v1/ai/conversations').set(auth());
     expect(first.status).toBe(200);
@@ -170,5 +180,152 @@ describe('Request size & rate limits (e2e)', () => {
       message: '请求过于频繁，请稍后再试',
       data: null,
     });
+
+    // 分桶键是 userId 而不是来源 IP：user1 打满后，同一 IP 上的 user2 第一发必须仍可通行。
+    // 若守卫退化成按 IP 分桶（或限流守卫跑在 JwtAuthGuard 之前读不到身份），这里会跟着 429。
+    const other = await request(server)
+      .get('/v1/ai/conversations')
+      .set(auth2());
+    expect(other.status).toBe(200);
+  });
+
+  it('并发的两个用户不串号：各 90 个请求全部 200（串号会越过单用户 100 的配额）', async () => {
+    // 守卫是单例，身份来自 CLS（AsyncLocalStorage）——本补丁最核心的安全属性。
+    // 交错发出 90+90 个请求：只要有任何一批被算进对方的桶，被多算的那个就会越过 100 而 429。
+    // 用 GET /v1/knowledge（上一个用例用的是 /v1/ai/conversations，那里 user1 已被封 60s）
+    const calls = Array.from({ length: 90 }).flatMap(() => [
+      request(server).get('/v1/knowledge').set(auth()),
+      request(server).get('/v1/knowledge').set(auth2()),
+    ]);
+    const results = await Promise.all(calls);
+    const statuses = results.map((res) => res.status);
+    expect(statuses.filter((status) => status !== 200)).toEqual([]);
+  });
+
+  it('未登录端点按 IP 分桶，且 TRUST_PROXY 未配置时忽略 X-Forwarded-For', async () => {
+    // 登录接口是公开端点（没有 userId），只能按 IP 分桶。TRUST_PROXY 未配置时
+    // 后端不信任 X-Forwarded-For，所以轮换该头不会换到新配额——这正是「直接暴露时
+    // 伪造 XFF 绕过限流」的防线。
+    //
+    // 注意这条**证明不了 main.ts 的配置挂对了**：本 app 由 TestingModule 直接创建、
+    // 不经过 bootstrap()，express 默认为「不信任」，所以删掉那两行它照样绿。正向方向
+    // 由文件末尾的「TRUST_PROXY 生效后……」用例覆盖（走同一条 applyTrustProxy 路径）。
+    //
+    // 断言「在有限次数内必然出现 429」而不是「第 11 次 429」：本文件的注册/登录
+    // 也会计入同一 IP + 同一处理器的桶，写死序号会让用例随 beforeAll 的请求数漂移。
+    const statuses: number[] = [];
+    for (let i = 0; i < 15; i += 1) {
+      const res = await request(server)
+        .post('/v1/auth/login')
+        .set('X-Forwarded-For', `203.0.113.${i + 1}`)
+        .send({ account: `nobody_${suffix}`, password: 'WrongPassword1!' });
+      statuses.push(res.status);
+      if (res.status === 429) break;
+    }
+    expect(statuses.at(-1)).toBe(429);
+    expect(statuses.slice(0, -1).every((status) => status === 401)).toBe(true);
+  });
+
+  it('探针不进限流：/health/live 超过 IP 闸门额度也不 429', async () => {
+    // 认证前的 IP 闸门是独立命名限流器（ip），而 @SkipThrottle() 默认只关 default ——
+    // 探针一旦被这一层计入，600 次/分钟之后 /health/ready 就会 429，k8s 直接摘流甚至重启
+    const statuses: number[] = [];
+    for (let i = 0; i < 620; i += 1) {
+      try {
+        statuses.push((await request(server).get('/health/live')).status);
+      } catch {
+        // 连接层偶发错误不是限流证据：跳过，不计入 statuses
+      }
+    }
+    // 断言「一次 429 都没有」而不是「全是 200」：本用例要钉的是限流跳过，
+    // 探针自身偶发的连接层抖动不该把它变成假红
+    expect(statuses.length).toBeGreaterThan(600);
+    expect(statuses.filter((status) => status === 429)).toEqual([]);
+  });
+});
+
+/**
+ * 反向代理场景：TRUST_PROXY 生效后，未登录端点必须按真实客户端地址分桶。
+ *
+ * 为什么单起一个 app 实例：app.set('trust proxy', …) 是进程级 express 设置，
+ * 没法在同一个实例里「先关再开」（而且会让本文件其它用例的分桶键漂移）。
+ * 这条用例走的是 main.ts 同一条 applyTrustProxy 路径，因此「配置没挂上」会红。
+ */
+describe('TRUST_PROXY 生效后按真实客户端 IP 分桶（反向代理场景）', () => {
+  let app: INestApplication<Server>;
+  let server: Server;
+
+  const badLogin = (xff: string) =>
+    request(server)
+      .post('/v1/auth/login')
+      .set('X-Forwarded-For', xff)
+      .send({ account: 'nobody_trust_proxy', password: 'WrongPassword1!' });
+
+  beforeAll(async () => {
+    ({ app, server } = await createE2eApp());
+    // 与 main.ts 同一条路径（applyTrustProxy）：e2e 的 app 不经过 bootstrap()，
+    // express 专有的类型断言收敛在 enableTrustProxy 里
+    enableTrustProxy(app, 1);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('同一 X-Forwarded-For 连续超配额 → 429（说明这一跳确实被当成客户端地址）', async () => {
+    const statuses: number[] = [];
+    for (let i = 0; i < 12; i += 1) {
+      const res = await badLogin('198.51.100.7');
+      statuses.push(res.status);
+      if (res.status === 429) break;
+    }
+    expect(statuses.at(-1)).toBe(429);
+    expect(statuses.slice(0, -1).every((status) => status === 401)).toBe(true);
+  });
+
+  it('换 X-Forwarded-For 就是换桶：其它客户端不受上面那台影响', async () => {
+    for (let i = 0; i < 12; i += 1) {
+      const res = await badLogin('198.51.100.' + (100 + i));
+      expect(res.status).toBe(401);
+    }
+  });
+});
+
+/**
+ * 认证前的 IP 闸门必须在 JwtAuthGuard 之前执行：它唯一兜底的就是「认证失败」这类请求，
+ * 挪到认证之后这些请求拿到 401 就结束、永远不会被计数。
+ *
+ * 单起一个 app 实例：计数桶随实例新建，这条用例才不依赖「本文件前面已经打了多少次」。
+ */
+describe('认证前 IP 闸门的位置', () => {
+  let app: INestApplication<Server>;
+  let server: Server;
+
+  beforeAll(async () => {
+    ({ app, server } = await createE2eApp());
+    // 601 次请求要真实监听，避免 supertest 每次都临时 listen
+    await app.listen(0);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('无效 token 洪泛已保护路由 → 401 … 401, 429（配额用完才放行 401）', async () => {
+    const statuses: number[] = [];
+    for (let i = 0; i < 620 && statuses.at(-1) !== 429; i += 1) {
+      try {
+        const res = await request(server)
+          .get('/v1/knowledge')
+          .set('Authorization', `Bearer not-a-real-token-${i}`);
+        statuses.push(res.status);
+      } catch {
+        // 连接层偶发错误不是限流证据：跳过
+      }
+    }
+    // 闸门是 600 次/分钟/处理器/IP：配额用完之前一律 401（认证失败），之后 429
+    expect(statuses.at(-1)).toBe(429);
+    expect(statuses.slice(0, -1).every((status) => status === 401)).toBe(true);
+    expect(statuses.length).toBeGreaterThan(600);
   });
 });

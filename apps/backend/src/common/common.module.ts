@@ -4,8 +4,7 @@ import {
   Module,
   NestModule,
 } from '@nestjs/common';
-import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { APP_FILTER, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { ClsModule } from 'nestjs-cls';
 import { randomUUID } from 'node:crypto';
 import { AppLogger } from './app-logger.service.js';
@@ -17,8 +16,8 @@ import {
 } from './guarded-fetch.service.js';
 import { ApiResponseInterceptor } from './interceptors/api-response.interceptor.js';
 import { TimeoutInterceptor } from './interceptors/timeout.interceptor.js';
-import { RATE_LIMIT_MESSAGE } from './messages.js';
 import { OutboundAllowlistModule } from './outbound-allowlist.module.js';
+import { IpBurstRateLimitModule } from './rate-limit.module.js';
 import { RequestContextMiddleware } from './request-context.middleware.js';
 import { ShutdownService } from './shutdown.service.js';
 import { createValidationPipe } from './validation-pipe.js';
@@ -27,6 +26,9 @@ import { createValidationPipe } from './validation-pipe.js';
   imports: [
     // 私网白名单只解析一次：连接池与保存校验共同 import，避免两处推导漂移
     OutboundAllowlistModule,
+    // 认证前的粗粒度 IP 闸门：注册在这里才早于 AuthModule 的认证守卫
+    // （按用户分桶的那层在 RateLimitModule，见该文件注释）
+    IpBurstRateLimitModule,
     // CLS 请求上下文：每个请求独立命名空间，存 userId 供日志自动注入。
     // 中间件模式（mount:true）自动为每个请求建上下文，无需守卫/拦截器手工 run。
     ClsModule.forRoot({
@@ -38,12 +40,6 @@ import { createValidationPipe } from './validation-pipe.js';
           cls.set('reqId', randomUUID());
         },
       },
-    }),
-    ThrottlerModule.forRoot({
-      throttlers: [{ ttl: 60_000, limit: 100 }],
-      // 限流默认 message 是英文 `ThrottlerException: Too Many Requests`，
-      // 前端只展示后端文案，所以这里就给出可读中文（与 429 兜底同源）。
-      errorMessage: RATE_LIMIT_MESSAGE,
     }),
   ],
   providers: [
@@ -76,8 +72,6 @@ import { createValidationPipe } from './validation-pipe.js';
     // 阈值与禁用条件见 TimeoutInterceptor
     { provide: APP_INTERCEPTOR, useClass: TimeoutInterceptor },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
-    // 全局限流守卫先于业务守卫执行（CommonModule 先于 AuthModule 导入）
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
     {
       provide: APP_PIPE,
       // 配置在 createValidationPipe 里唯一定义（测试断言的是同一份配置下的行为）；

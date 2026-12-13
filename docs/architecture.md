@@ -10,6 +10,11 @@
 
 - **构建与测试的编译器不同**：`nest build`/`nest start` 走 tsc，输出 `design:paramtypes`；esbuild/SWC 不输出，所以后端单测与 e2e 必须经 SWC（`unplugin-swc`）。`tsx` 只用于 CLI 脚本（typeorm 迁移、e2e prepare）。
 - **Auth**：JWT access（`JWT_EXPIRES_IN`，默认 15m）+ refresh（`REFRESH_TTL_SECONDS`）；`DenylistService` 用 RedisBloom（`BF.ADD`/`BF.EXISTS`）做登出/换发的令牌撤销，含双过滤器轮换。
+- **限流**（两层，都在 `common/rate-limit.module.ts`）：
+  - **认证前按 IP 的粗粒度闸门**（`IpBurstRateLimitModule`，挂在 `CommonModule`，600 次/分钟/**处理器**/IP；计数键含「类-方法」维度，不是全局 600）：给「认证失败/越权」这类到不了第二层的请求留一个洪泛上界。比原先的全局 100 次/分钟/处理器宽 6 倍是刻意的——同一 IP 之后可能是 NAT/反代下的多用户，收紧会退化成同 IP 互相挤占。用独立命名限流器 `ip`、`setHeaders: false`——`@Throttle({ default: … })` 只覆盖 `default`，两层不会互相顶掉；`@SkipThrottle` 要显式写 `{ default: true, ip: true }`（默认只关 `default`，探针被这层计入会让 k8s 摘流）。storage 挂在私有 token 上、由 Nest 托管（`onApplicationShutdown` 照常触发）；**多 Pod 部署必须换成 Redis 等共享实现**，否则每个 Pod 各算一份配额，洪泛上界随 Pod 数放大。
+  - **认证后按 userId 的分桶**（`RateLimitModule`，默认 100 次/分钟/处理器）：分桶键 `u:<userId>`，未登录回退 `ip:<req.ip>`（`common/user-throttler.guard.ts`）。它读认证后写入 CLS 的 userId，因此**必须排在 JwtAuthGuard/RolesGuard 之后**：`app.module.ts` 里紧跟 `AuthModule`——全局守卫顺序 = 模块扫描顺序，挪进 CommonModule 或调换 imports 位置会静默退化成「按 IP 分桶」（反代后全员共享配额，issue #165）。
+  - 两层都由 `test/unit/common/rate-limit.spec.ts`（模块图顺序、命名限流器）与 `test/e2e/request-limits.e2e-spec.ts`（同一 IP、不同用户不共享配额；TRUST_PROXY 生效后按真实地址分桶）钉住。
+  - 公开端点（登录/注册/刷新）没有身份，只能按 IP 分桶：**部署在反向代理之后必须设 `TRUST_PROXY=<跳数>`**（默认不信任 `X-Forwarded-*`，`common/trust-proxy.ts` 的 `resolveTrustProxy`/`applyTrustProxy` 与 e2e 共用同一路径），否则这些端点的配额、日志里的 `req.ip` 都是网关那一个。
 - **信封与装饰器**：`@Public()` 跳过 JWT 守卫、`@CurrentUser()` 取当前用户；`AllExceptionsFilter` 把异常统一成 `{code,message,data}` 信封，`ApiResponseInterceptor` 包裹成功响应。
 - **Swagger 不读 class-validator**：校验边界必须**同时**手写进 `@ApiProperty`/`@ApiPropertyOptional` 的 `minimum`/`maximum`/`minLength`/`maxLength`/`pattern`/`default`，否则 `openapi.json` 与前端契约静默漂移。分页参数收敛在 `common/pagination/dto/` 的 `CursorQueryDto`/`PageQueryDto`，列表 DTO 继承；`test/tooling/gen-openapi.spec.ts` 钉住主要请求体的文档边界，删注解会挂 CI。
 - **测试位置**：`test/unit/`、`test/e2e/`、`test/support/`（配置 `vitest.config.ts` / `vitest.e2e.config.ts`），按能力域组织，不镜像 `src/`。

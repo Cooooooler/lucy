@@ -1,5 +1,6 @@
 import Joi from 'joi';
 import { isValidAllowlistHost } from './outbound-allowlist.js';
+import { MAX_TRUST_PROXY_HOPS } from './trust-proxy.js';
 
 export const envValidationSchema = Joi.object({
   NODE_ENV: Joi.string()
@@ -33,6 +34,19 @@ export const envValidationSchema = Joi.object({
   BLOOM_CAPACITY: Joi.number().integer().positive().optional(),
   BLOOM_ROTATION_SECONDS: Joi.number().integer().positive().optional(),
   CORS_ORIGIN: Joi.string().allow('').optional(),
+  // 反向代理跳数（express `trust proxy`）：不配 = 不信任任何 `X-Forwarded-*`，客户端 IP 取
+  // 直连地址。部署在 nginx 等反代之后须设为实际跳数（通常 1），否则未登录端点（登录/注册/刷新）
+  // 的限流与日志都把所有人算成网关那一个 IP（issue #165）。上界 10：跳数写大了等于「信任任意
+  // 转发头」，超出这个量级的配置几乎必然是误配，启动期拦下。默认值由消费方（main.ts 的
+  // resolveTrustProxy，按 0 处理）持有，本文件不设 default（见下方约定）。
+  // allow('')：compose 模板里的 `TRUST_PROXY=` 空值不能被判成非法而启动失败，
+  // 空值由 resolveTrustProxy 按「不信任」处理（与 CORS_ORIGIN 的 allow('') 同口径）
+  TRUST_PROXY: Joi.number()
+    .integer()
+    .min(0)
+    .max(MAX_TRUST_PROXY_HOPS)
+    .allow('')
+    .optional(),
   // 读请求处理超时（毫秒）：0 表示禁用（由 TimeoutInterceptor 判定）。下限 0 拒绝负值——
   // -1 之类几乎必然是误配，应在启动期拦下，而不是被当成「禁用」静默吞掉；上界取 setTimeout
   // 的 32 位上限（2^31-1），超过会触发 TimeoutOverflowWarning 并按 1ms 处理。
