@@ -24,9 +24,9 @@ import { ClsService } from 'nestjs-cls';
  */
 @Injectable()
 export class UserThrottlerGuard extends ThrottlerGuard {
-  // 前两个形参是类型而非运行时值（metadata 里是两个 Object），显式给 token：不写也能跑，
-  // 但那只是因为基类 ThrottlerGuard 自己的 @Inject 元数据在原型链上按同一下标恰好命中，
-  // 上游调整基类形参顺序就会静默注入错对象
+  // 前三个形参与基类同下标，必须显式给 token：前两个是 type-only 类型（metadata 里是两个 Object），
+  // 能解析成功原本只靠基类 @Inject 元数据在原型链上恰好同下标；Reflector 同理会拿到基类 index 2
+  // 的 token。基类调整形参顺序或数量就会错位，所以显式写明。
   constructor(
     @Inject(getOptionsToken()) options: ThrottlerModuleOptions,
     @Inject(getStorageToken()) storageService: ThrottlerStorage,

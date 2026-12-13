@@ -39,10 +39,10 @@ const BURST_OPTIONS: ThrottlerModuleOptions = {
 
 @Injectable()
 export class IpBurstThrottlerGuard extends ThrottlerGuard {
-  // 形参上的 @Inject 不能省：ThrottlerGuard 自己也用 @Inject(THROTTLER_OPTIONS / ThrottlerStorage) 标注
-  // 了它的形参，而装饰器元数据在原型链上可见（Reflect.getMetadata 会向上找），于是基类的 token 会
-  // 落到子类**同下标**的形参上——index 0 被当成 THROTTLER_OPTIONS，DI 直接失败。显式标注后
-  // self:paramtypes 是子类自有的，按本类的形参顺序解析。
+  // @Inject 两个都要写：ThrottlerGuard 用 @Inject(THROTTLER_OPTIONS / ThrottlerStorage) 标注了
+  // 自己的形参，而装饰器元数据在原型链上可见（Reflect.getMetadata 会向上找），基类的 token 会落到
+  // 子类**同下标**的形参上（index 0 被当成 THROTTLER_OPTIONS，DI 直接失败）。实测过「只标 storage、
+  // 让 Reflector 走类型元数据」的写法：整套 e2e 立刻全红（守卫拿不到 Reflector），所以这里不省。
   constructor(
     @Inject(Reflector) reflector: Reflector,
     @Inject(IP_BURST_STORAGE) storage: ThrottlerStorage,

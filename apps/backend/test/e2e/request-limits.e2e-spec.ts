@@ -202,6 +202,23 @@ describe('Request size & rate limits (e2e)', () => {
     expect(statuses.filter((status) => status !== 200)).toEqual([]);
   });
 
+  it('无效 token 洪泛已保护路由会被认证前那层拦住（说明它确实早在认证之前执行）', async () => {
+    // IP 闸门唯一兜底的就是「认证失败」这一类请求：它必须在 JwtAuthGuard 之前执行，
+    // 否则这类请求拿到 401 就结束，永远不会被计数。若哪天它被挪到认证之后，这条用例会
+    // 只看到 401、看不到 429。
+    const statuses: number[] = [];
+    for (let i = 0; i < 620; i += 1) {
+      const res = await request(server)
+        .get('/v1/knowledge')
+        .set('Authorization', `Bearer not-a-real-token-${i}`);
+      statuses.push(res.status);
+      if (res.status === 429) break;
+    }
+    // 本文件前面的用例已在该处理器上消耗过配额，具体第几次触发不作断言
+    expect(statuses.at(-1)).toBe(429);
+    expect(statuses.slice(0, -1).every((status) => status === 401)).toBe(true);
+  });
+
   it('未登录端点按 IP 分桶，且 TRUST_PROXY 未配置时忽略 X-Forwarded-For', async () => {
     // 登录接口是公开端点（没有 userId），只能按 IP 分桶。TRUST_PROXY 未配置时
     // 后端不信任 X-Forwarded-For，所以轮换该头不会换到新配额——这正是「直接暴露时

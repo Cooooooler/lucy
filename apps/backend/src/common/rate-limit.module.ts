@@ -26,8 +26,8 @@ import { UserThrottlerGuard } from './user-throttler.guard.js';
   providers: [
     // 自建一份 storage，且挂在私有 token 上：ThrottlerModule 带 @Global，复用它的
     // `ThrottlerStorage` token 会与按用户那层抢同一份（见 ip-burst-throttler.guard.ts）。
-    // useClass 而不是 useValue：换成 Redis 版实现（多实例部署时每个 Pod 各算一份配额，
-    // 洪泛上界会随 Pod 数放大）只需改这一行
+    // useClass 而不是 useValue：实例由 Nest 托管（onApplicationShutdown 等钩子照常触发）。
+    // 多 Pod 部署必须换成 Redis 等共享实现——否则每个 Pod 各算一份配额，洪泛上界随 Pod 数放大
     { provide: IP_BURST_STORAGE, useClass: ThrottlerStorageService },
     { provide: APP_GUARD, useClass: IpBurstThrottlerGuard },
   ],
