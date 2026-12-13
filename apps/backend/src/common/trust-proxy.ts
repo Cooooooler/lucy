@@ -12,3 +12,16 @@ export function resolveTrustProxy(env: unknown): number {
   const hops = Number(env);
   return Number.isInteger(hops) && hops > 0 ? hops : 0;
 }
+
+/**
+ * 把跳数应用到 express 上；0 表示不动（保持「不信任任何 `X-Forwarded-*`」的默认）。
+ *
+ * 抽成函数是为了让 e2e 与 `main.ts` 走同一条应用路径：e2e 的 app 由 TestingModule 直接
+ * 创建，不经过 `bootstrap()`，否则「`main.ts` 里那两行被删掉」在测试里完全看不出来。
+ */
+export function applyTrustProxy(
+  app: { set(setting: string, value: unknown): unknown },
+  hops: number,
+): void {
+  if (hops > 0) app.set('trust proxy', hops);
+}

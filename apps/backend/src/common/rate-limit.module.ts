@@ -1,22 +1,34 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
-import { ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule, ThrottlerStorageService } from '@nestjs/throttler';
+import { IpBurstThrottlerGuard } from './ip-burst-throttler.guard.js';
 import { RATE_LIMIT_MESSAGE } from './messages.js';
 import { UserThrottlerGuard } from './user-throttler.guard.js';
 
 /**
- * 限流（ThrottlerModule + 全局限流守卫）。单独成模块而不是并入 CommonModule，
- * 是因为**注册位置就是顺序契约**：
+ * 限流分两层，两个模块各自承担一层，**注册位置就是顺序契约**（Nest 的全局守卫顺序
+ * = 模块扫描顺序，见 scanner 的 addGlobalGuard）：
  *
- * - 分桶键要读认证后写入 CLS 的 userId，所以限流守卫必须排在 AuthModule 的
- *   JwtAuthGuard / RolesGuard 之后；
- * - Nest 的全局守卫顺序 = 各模块的扫描顺序（scanner 按模块图顺序 addGlobalGuard），
- *   而 CommonModule 被 AuthModule / UsersModule 等广泛导入，它的先后由别人决定。
+ * 1. `IpBurstRateLimitModule`（认证前，只按 IP）：给「认证失败 / 越权」这类不会进入
+ *    第二层的请求留一个洪泛上界。它自带一份 storage 与命名限流器 `ip`，不读 @Throttle
+ *    的 `default` 覆盖，所以不会与第二层的细配额互相顶掉。
+ * 2. `RateLimitModule`（认证后，按 userId）：分桶键读 JwtAuthGuard 写入 CLS 的身份，
+ *    所以必须排在 AuthModule 之后。正因为它读身份，认证失败的请求到不了这里，
+ *    上界只能由第一层给。
  *
- * 因此注册点单独拎出来，`app.module.ts` 里 imports 的相对位置成为这条顺序的唯一出处，
- * 由 test/unit/common/rate-limit.spec.ts 钉住，并由 test/e2e/request-limits.e2e-spec.ts
- * 验证真实后果（同一 IP、不同用户不共享配额）。
+ * 第一层挂在 CommonModule（早于 AuthModule）；第二层由 app.module.ts 紧跟 AuthModule 导入。
+ * 顺序由 test/unit/common/rate-limit.spec.ts 钉住，并由 request-limits e2e 验证真实后果。
  */
+@Module({
+  providers: [
+    // 自建一份 storage：ThrottlerModule 带 @Global，第二份 forRoot 会与按用户那层抢同一份
+    // THROTTLER_OPTIONS/Storage（见 ip-burst-throttler.guard.ts 的说明）
+    ThrottlerStorageService,
+    { provide: APP_GUARD, useClass: IpBurstThrottlerGuard },
+  ],
+})
+export class IpBurstRateLimitModule {}
+
 @Module({
   imports: [
     ThrottlerModule.forRoot({

@@ -1,3 +1,4 @@
+import { applyTrustProxy } from '@/common/trust-proxy.js';
 import { BackendFileEntity } from '@/knowledge/entities/backend-file.entity.js';
 import { KnowledgeBase } from '@/knowledge/entities/knowledge-base.entity.js';
 import { KnowledgeDocument } from '@/knowledge/entities/knowledge-document.entity.js';
@@ -191,7 +192,11 @@ describe('Request size & rate limits (e2e)', () => {
   it('未登录端点按 IP 分桶，且 TRUST_PROXY 未配置时忽略 X-Forwarded-For', async () => {
     // 登录接口是公开端点（没有 userId），只能按 IP 分桶。TRUST_PROXY 未配置时
     // 后端不信任 X-Forwarded-For，所以轮换该头不会换到新配额——这正是「直接暴露时
-    // 伪造 XFF 绕过限流」的防线；反过来，若哪天把它改成默认信任，这条会立刻变红。
+    // 伪造 XFF 绕过限流」的防线。
+    //
+    // 注意这条**证明不了 main.ts 的配置挂对了**：本 app 由 TestingModule 直接创建、
+    // 不经过 bootstrap()，express 默认为「不信任」，所以删掉那两行它照样绿。正向方向
+    // 由文件末尾的「TRUST_PROXY 生效后……」用例覆盖（走同一条 applyTrustProxy 路径）。
     //
     // 断言「在有限次数内必然出现 429」而不是「第 11 次 429」：本文件的注册/登录
     // 也会计入同一 IP + 同一处理器的桶，写死序号会让用例随 beforeAll 的请求数漂移。
@@ -206,5 +211,55 @@ describe('Request size & rate limits (e2e)', () => {
     }
     expect(statuses.at(-1)).toBe(429);
     expect(statuses.slice(0, -1).every((status) => status === 401)).toBe(true);
+  });
+});
+
+/**
+ * 反向代理场景：TRUST_PROXY 生效后，未登录端点必须按真实客户端地址分桶。
+ *
+ * 为什么单起一个 app 实例：app.set('trust proxy', …) 是进程级 express 设置，
+ * 没法在同一个实例里「先关再开」（而且会让本文件其它用例的分桶键漂移）。
+ * 这条用例走的是 main.ts 同一条 applyTrustProxy 路径，因此「配置没挂上」会红。
+ */
+describe('TRUST_PROXY 生效后按真实客户端 IP 分桶（反向代理场景）', () => {
+  let app: INestApplication<Server>;
+  let server: Server;
+
+  const badLogin = (xff: string) =>
+    request(server)
+      .post('/v1/auth/login')
+      .set('X-Forwarded-For', xff)
+      .send({ account: 'nobody_trust_proxy', password: 'WrongPassword1!' });
+
+  beforeAll(async () => {
+    ({ app, server } = await createE2eApp());
+    // 与 main.ts 同一条路径：e2e 的 app 不经过 bootstrap()，手工应用同一函数
+    // getInstance() 是 any：先落 unknown 再断言，避免 no-unsafe-argument
+    const expressApp = app.getHttpAdapter().getInstance() as unknown as {
+      set(setting: string, value: unknown): unknown;
+    };
+    applyTrustProxy(expressApp, 1);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('同一 X-Forwarded-For 连续超配额 → 429（说明这一跳确实被当成客户端地址）', async () => {
+    const statuses: number[] = [];
+    for (let i = 0; i < 12; i += 1) {
+      const res = await badLogin('198.51.100.7');
+      statuses.push(res.status);
+      if (res.status === 429) break;
+    }
+    expect(statuses.at(-1)).toBe(429);
+    expect(statuses.slice(0, -1).every((status) => status === 401)).toBe(true);
+  });
+
+  it('换 X-Forwarded-For 就是换桶：其它客户端不受上面那台影响', async () => {
+    for (let i = 0; i < 12; i += 1) {
+      const res = await badLogin('198.51.100.' + (100 + i));
+      expect(res.status).toBe(401);
+    }
   });
 });

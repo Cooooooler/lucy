@@ -17,6 +17,7 @@ import {
 import { ApiResponseInterceptor } from './interceptors/api-response.interceptor.js';
 import { TimeoutInterceptor } from './interceptors/timeout.interceptor.js';
 import { OutboundAllowlistModule } from './outbound-allowlist.module.js';
+import { IpBurstRateLimitModule } from './rate-limit.module.js';
 import { RequestContextMiddleware } from './request-context.middleware.js';
 import { ShutdownService } from './shutdown.service.js';
 import { createValidationPipe } from './validation-pipe.js';
@@ -25,6 +26,9 @@ import { createValidationPipe } from './validation-pipe.js';
   imports: [
     // 私网白名单只解析一次：连接池与保存校验共同 import，避免两处推导漂移
     OutboundAllowlistModule,
+    // 认证前的粗粒度 IP 闸门：注册在这里才早于 AuthModule 的认证守卫
+    // （按用户分桶的那层在 RateLimitModule，见该文件注释）
+    IpBurstRateLimitModule,
     // CLS 请求上下文：每个请求独立命名空间，存 userId 供日志自动注入。
     // 中间件模式（mount:true）自动为每个请求建上下文，无需守卫/拦截器手工 run。
     ClsModule.forRoot({

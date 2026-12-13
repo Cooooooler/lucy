@@ -13,7 +13,7 @@ import helmet from 'helmet';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module.js';
 import { resolveCorsOrigin } from './common/cors.js';
-import { resolveTrustProxy } from './common/trust-proxy.js';
+import { applyTrustProxy, resolveTrustProxy } from './common/trust-proxy.js';
 import { DocsModule } from './docs/docs.module.js';
 
 async function bootstrap() {
@@ -28,9 +28,8 @@ async function bootstrap() {
   const config = app.get(ConfigService);
   // 反向代理跳数（TRUST_PROXY）：未配置 = 不信任任何 `X-Forwarded-*`，客户端 IP 取直连地址。
   // 部署在 nginx 等反代之后必须显式设为实际跳数（通常 1），否则限流（未登录端点按 IP 分桶）
-  // 与日志里的客户端 IP 都变成网关那一个；反过来默认信任 XFF 会让可直连的部署被伪造成任意 IP
-  const trustProxy = resolveTrustProxy(config.get<unknown>('TRUST_PROXY'));
-  if (trustProxy > 0) app.set('trust proxy', trustProxy);
+  // 与日志里的 req.ip 字段都变成网关那一个；反过来默认信任 XFF 会让可直连的部署被伪造成任意 IP
+  applyTrustProxy(app, resolveTrustProxy(config.get<unknown>('TRUST_PROXY')));
   app.use(helmet());
   // 未配置 CORS_ORIGIN 时 origin:false 即仅同源（不返回 CORS 头），安全默认；跨源需显式白名单
   app.enableCors({
